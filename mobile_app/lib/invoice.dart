@@ -308,10 +308,11 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
   // ML Kit sometimes returns each table cell as its own text line. When
   // the normal one-line parser found nothing, join short sliding windows from
   // the detected table and retry the same strict 4-column row pattern.
-  if (rows.isEmpty && tableLines.length >= 2) {
-    for (var start = 0; start < tableLines.length; start++) {
-      for (var width = 2; width <= 5 && start + width <= tableLines.length; width++) {
-        final joined = tableLines.skip(start).take(width).join(' ').replaceAll(RegExp(r'\\s+'), ' ').trim();
+  final fallbackLines = tableLines.isNotEmpty ? tableLines : sourceLines;
+  if (rows.isEmpty && fallbackLines.length >= 2) {
+    for (var start = 0; start < fallbackLines.length; start++) {
+      for (var width = 2; width <= 5 && start + width <= fallbackLines.length; width++) {
+        final joined = fallbackLines.skip(start).take(width).join(' ').replaceAll(RegExp(r'\\s+'), ' ').trim();
         final match = row.firstMatch(joined);
         if (match == null) continue;
         final q = double.tryParse(match.group(2)!);
@@ -333,6 +334,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
         if (!duplicate) rows.add(candidate);
       }
     }
+    if (rows.isNotEmpty) detected = true;
   }
   final repaired = reconcileScan(rows, f, integerTotal);
   if (rows.isNotEmpty) f['items'] = jsonEncode(rows);
