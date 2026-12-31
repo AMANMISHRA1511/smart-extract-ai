@@ -5,49 +5,66 @@ window.smartPick = () => new Promise((resolve) => {
  input.onchange=()=>{const file=input.files[0];if(!file){resolve('');input.remove();return;}if(file.size>12000000){resolve(JSON.stringify({error:'Maximum image size is 12 MB.'}));input.remove();return;} const reader=new FileReader();reader.onload=()=>{resolve(JSON.stringify({name:file.name,image:reader.result}));input.remove();};reader.onerror=()=>{resolve('');input.remove();};reader.readAsDataURL(file);};
  input.oncancel=()=>{resolve('');input.remove();};document.body.append(input);input.click();
 });
-window.smartOcr=async function(data,lang,preferred) {
- const image=new Image();image.src=data;await image.decode();
- const scale=Math.min(2.2,2800/Math.max(image.width,image.height),Math.max(1,1250/Math.min(image.width,image.height)));
- const cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(image.width*scale));cv.height=Math.max(1,Math.round(image.height*scale));
- const ctx=cv.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0,cv.width,cv.height);
- const original=cv.toDataURL('image/png');const frame=ctx.getImageData(0,0,cv.width,cv.height), p=frame.data;const n=p.length/4;
- const gray=new Uint8ClampedArray(n);let sum=0,ss=0,min=255,max=0;
- for(let i=0;i<n;i++){const v=.299*p[i*4]+.587*p[i*4+1]+.114*p[i*4+2];gray[i]=v;sum+=v;ss+=v*v;min=Math.min(min,v);max=Math.max(max,v);}
- let edges=0,edgeN=0;const w=cv.width;
- for(let i=w+1;i<n-w-1;i+=4){edges+=Math.abs(gray[i]*4-gray[i-1]-gray[i+1]-gray[i-w]-gray[i+w]);edgeN++;}
- const quality=Math.sqrt(Math.max(0,ss/n-(sum/n)**2))<25?'low_contrast':edges/Math.max(1,edgeN)<5?'blurred':'normal';
- for(let i=0;i<n;i++){let val=gray[i];if(i>w&&i<n-w-1)val=gray[i]*1.75-.1875*(gray[i-1]+gray[i+1]+gray[i-w]+gray[i+w]);val=Math.max(0,Math.min(255,(val-min)*255/Math.max(20,max-min)));p[i*4]=p[i*4+1]=p[i*4+2]=val;}
- ctx.putImageData(frame,0,0);const enhanced=cv.toDataURL('image/png');
- const worker=await Tesseract.createWorker(lang.split('+'),1,{workerPath:new URL('ocr/worker.min.js',document.baseURI).href,corePath:new URL('ocr/core/tesseract-core-lstm.wasm.js',document.baseURI).href,langPath:new URL('ocr/lang',document.baseURI).href,cacheMethod:'none'});
- try{
-  await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});
-  let variants=[['original',original],['enhanced',enhanced]];if(preferred==='enhanced')variants.reverse();
-  let best={text:'',confidence:-1,variant:'original',quality,rank:-1};
-  for(const [variant,url] of variants){const r=await worker.recognize(url);const rank=r.data.confidence+Math.min(12,r.data.text.trim().length/30);if(rank>best.rank)best={text:r.data.text.trim(),confidence:r.data.confidence,variant,quality,rank};if(variant===preferred&&r.data.confidence>=93&&r.data.text.length>80)break;}
-  // Whole-page OCR can lose compact invoice tables. Upscale overlapping page bands
-  // and append only the best table-focused reading; keep original OCR evidence.
-  const tableHeader=/(?:description|item|product|particulars).*?(?:qty|quantity|unit\s*price|rate|price|amount|total)/i;
-  const rowCount=t=>t.split('\n').filter(x=>/^[\s|]*[a-z\u0900-\u097f].*?\d+\s+[| ]*[$₹€£]?\s*\d[\d,.]*/i.test(x)&&!/^\s*(?:date|invoice|tax|total|sub\s*total)/i.test(x)).length;
-  if(/invoice|description|unit\s*price|tax|total/i.test(best.text)&&(!tableHeader.test(best.text)||rowCount(best.text)<3||!/^\s*total\s*[:$₹€£0-9]/im.test(best.text))){
-   const bands=[];
-   for(const [lo,hi] of [[.18,.60],[0,.42],[.36,.78],[.58,1]]){
-    const band=document.createElement('canvas'), factor=Math.min(3,3600/image.width);
-    const sy=Math.floor(image.height*lo),sh=Math.max(1,Math.ceil(image.height*(hi-lo)));
-    band.width=Math.max(1,Math.round(image.width*factor));band.height=Math.max(1,Math.round(sh*factor));
-    const bc=band.getContext('2d',{willReadFrequently:true});bc.filter='grayscale(1)';bc.imageSmoothingQuality='high';
-    bc.drawImage(image,0,sy,image.width,sh,0,0,band.width,band.height);
-    const r=await worker.recognize(band.toDataURL('image/png'));
-    const t=r.data.text.trim(), n=rowCount(t);
-    if(tableHeader.test(t)){
-     const rank=n*15+(/^\s*tax\s*[:$₹€£0-9]/im.test(t)?8:0)+(/^\s*total\s*[:$₹€£0-9]/im.test(t)?8:0)+(/invoice\s*(?:no|number)/i.test(t)?8:0)+r.data.confidence/20;
-     bands.push({t,rank});
-     if(n>=3&&/^\s*tax\s*[:$₹€£0-9]/im.test(t)&&/^\s*total\s*[:$₹€£0-9]/im.test(t))break;
-    }
-   }
-   if(bands.length){bands.sort((a,b)=>b.rank-a.rank);best.text+='\n'+bands[0].t;best.variant+='+table';}
+let current, progress='', idle, cached, language;
+window.smartProgress=()=>progress;
+function release(){ clearTimeout(idle); if(cached)cached.terminate();cached=null; }
+window.smartCancel=()=>{if(current){current.abort();current=null;}release();progress='';};
+window.smartOcr=async function(data,lang,preferred){
+ if(current)window.smartCancel();
+ const controller=new AbortController();current=controller;
+ const signal=controller.signal;
+ const stopped=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('Stopped'))));
+ let first='',partial,deadline;
+ const job=async()=>{
+  progress='Preparing image…';
+  const image=new Image();image.src=data;await image.decode();signal.throwIfAborted();
+  clearTimeout(idle);
+  if(language!==lang)release();
+  if(!cached){
+   progress='Loading text recognition…';
+   const worker=await Tesseract.createWorker(lang.split('+'),1,{
+    workerPath:new URL('ocr/worker.min.js',document.baseURI).href,
+    corePath:new URL('ocr/core/tesseract-core-lstm.wasm.js',document.baseURI).href,
+    langPath:new URL('ocr/lang',document.baseURI).href,
+    logger:m=>{if(current&&m.status==='recognizing text')progress=(first?'Reading table':'Reading page')+' · '+Math.round(m.progress*100)+'%';}
+   });
+   if(signal.aborted){worker.terminate();signal.throwIfAborted();}
+   cached=worker;language=lang;
+   await cached.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'0'});
   }
-  return JSON.stringify(best);
- } finally {await worker.terminate();}
+  const read=async(lo,hi,width)=>{
+   signal.throwIfAborted();
+   const canvas=document.createElement('canvas');
+   const h=Math.floor(image.height*hi)-Math.floor(image.height*lo);
+   const scale=Math.min(3,width/image.width,Math.sqrt(4200000/(image.width*h)));
+   canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(h*scale));
+   const ctx=canvas.getContext('2d');ctx.imageSmoothingQuality='high';ctx.filter='grayscale(1) contrast(115%)';
+   ctx.drawImage(image,0,Math.floor(image.height*lo),image.width,h,0,0,canvas.width,canvas.height);
+   const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+   canvas.width=canvas.height=1;signal.throwIfAborted();
+   const r=await cached.recognize(blob);signal.throwIfAborted();
+   return r.data.text.trim();
+  };
+  first=await read(0,1,1650);
+  const result=(text,variant)=>JSON.stringify({text,variant,quality:'normal'});
+  const rows=first.split('\n').filter(l=>/\s\d+\s+[$₹€£]?\d+\.\d{2}\s+[$₹€£]?\d+\.\d{1,2}$/.test(l));
+  if(/invoice|unit price|description|qty/i.test(first)&&(!rows.length||!/^\s*(grand )?total\s*[:$₹€£0-9]/im.test(first)||rows.length<3)){
+   partial=result(first,'original');
+   progress='Checking invoice table…';
+   const band=await read(.18,.60,2700);
+   if(/(?:description|item|product|particulars).*?(?:qty|quantity|unit price|rate|price|amount|total)/i.test(band)){
+    const header=/^(?:description|item|product|particulars).*?(?:qty|quantity|unit price|rate|price|amount|total)/im;
+    const extra=band.slice(Math.max(0,band.search(header)));
+    if(!rows.length||extra.split('\n').filter(l=>/\s\d+\s+[$₹€£]?\d/.test(l)).length>=rows.length)
+     return result(first.split(header)[0]+'\n'+extra+'\n'+first.split(/^(?:payment terms|notes|address)\b/im).slice(1).join('\n'),'original+table');
+   }
+  }
+  return result(first,'original');
+ };
+ try{
+  return await Promise.race([job(),stopped,new Promise((resolve,reject)=>{deadline=setTimeout(()=>{if(partial)resolve(partial);else reject(new Error('Timeout'));controller.abort();release();},35000);})]);
+ }catch(e){if(current===controller)release();if(partial&&!signal.aborted)return partial;throw e;}
+ finally{clearTimeout(deadline);if(current===controller){current=null;progress='';idle=setTimeout(release,90000);}}
 };
 window.smartTranslate=async function(text,lang){
  if(lang==='en')return text;

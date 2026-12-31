@@ -114,6 +114,7 @@ class _WorkspaceState extends State<Workspace> {
 
   @override
   void dispose() {
+    draftTimer?.cancel();
     searchCtrl.dispose();
     rawCtrl.dispose();
     apiCtrl.dispose();
@@ -128,7 +129,28 @@ class _WorkspaceState extends State<Workspace> {
       );
   }
 
+  Timer? draftTimer;
+  String previewSource = '';
+  Uint8List? previewData;
+  Uint8List preview() {
+    if (previewSource != image || previewData == null) {
+      previewData = base64Decode(image.split(',').last);
+      previewSource = image;
+    }
+    return previewData!;
+  }
+
   void checkpoint() {
+    draftTimer?.cancel();
+    if (step == 2) {
+      draftTimer = Timer(const Duration(milliseconds: 350), saveDraft);
+      return;
+    }
+    saveDraft();
+  }
+
+  void saveDraft() {
+    if (step == 3) return;
     final payload = jsonEncode({
       'name': fileName,
       'raw': raw,
@@ -143,6 +165,7 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   void reset() {
+    draftTimer?.cancel();
     setState(() {
       fileName = '';
       image = '';
@@ -222,15 +245,36 @@ class _WorkspaceState extends State<Workspace> {
     return Map<String, dynamic>.from(jsonDecode(response.body));
   }
 
+  int scanId = 0;
+  bool recognizing = false;
+  void stopScan() {
+    scanId++;
+    platform.cancelScan();
+    setState(() {
+      recognizing = false;
+      busy = false;
+      status = 'Scan stopped. Retry or enter an invoice manually.';
+    });
+  }
+
   Future<void> process() async {
     if (busy || image.isEmpty) return;
     setState(() {
       busy = true;
-      status = 'Enhancing image and recognizing text…';
+      recognizing = true;
+      status = 'Loading scanner…';
       step = 1;
       confirm = false;
     });
-    checkpoint();
+    final id = ++scanId;
+    final timer = Timer.periodic(const Duration(milliseconds: 500), (t) {
+      if (!mounted || id != scanId || !recognizing) {
+        t.cancel();
+        return;
+      }
+      final next = platform.scanProgress();
+      if (next.isNotEmpty && status != next) setState(() => status = next);
+    });
     try {
       Map<String, dynamic> recognized;
       try {
@@ -238,10 +282,17 @@ class _WorkspaceState extends State<Workspace> {
           jsonDecode(
             await platform
                 .ocr(image, language, model.preference())
-                .timeout(const Duration(minutes: 3)),
+                .timeout(
+                  const Duration(seconds: 40),
+                  onTimeout: () {
+                    platform.cancelScan();
+                    throw TimeoutException('Scan timed out');
+                  },
+                ),
           ),
         );
       } catch (e) {
+        if (id != scanId) return;
         if (!connected) rethrow;
         final uri = Uri.parse(
           api.replaceAll(RegExp(r'/+$'), '') + '/api/v1/ocr',
@@ -262,34 +313,36 @@ class _WorkspaceState extends State<Workspace> {
         if (res.statusCode >= 400) throw Exception('Server OCR unavailable');
         recognized = Map<String, dynamic>.from(jsonDecode(res.body));
       }
-      if (!mounted) return;
+      if (!mounted || id != scanId) return;
+      recognizing = false;
       raw = recognized['text'] ?? '';
+      if (raw.trim().isEmpty) throw StateError('Empty scan');
       rawCtrl.text = raw;
       quality = recognized['quality'] ?? recognized['quality_bucket'] ?? '';
       variant = recognized['variant'] ?? recognized['ocr_variant'] ?? '';
       setState(() => status = 'Preparing your invoice…');
       await extractText();
     } catch (e) {
-      if (mounted) {
+      if (mounted && id == scanId)
         setState(() {
           status =
-              'OCR could not complete. You can paste the text or enter missing fields manually.';
-          step = 2;
-          fields['document_type'] = 'general_document';
-          editorVersion++;
+              'Scan incomplete. Retry, paste text below or use New invoice.';
         });
-        checkpoint();
-      }
     } finally {
-      if (mounted) setState(() => busy = false);
+      timer.cancel();
+      if (mounted && id == scanId)
+        setState(() {
+          busy = false;
+          recognizing = false;
+        });
     }
   }
 
   Future<void> extractText() async {
     raw = rawCtrl.text;
     final result = rules(raw, language);
-    retrieved = model.retrieve(raw).length;
-    learned = model.apply(raw, result);
+    final patterns = model;
+    learned = patterns.apply(raw, result);
     provider = 'Local OCR + pattern decoder';
     if (connected) {
       try {
@@ -733,7 +786,8 @@ class _WorkspaceState extends State<Workspace> {
               : ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                   child: Image.memory(
-                    base64Decode(image.split(',').last),
+                    preview(),
+                    cacheWidth: 900,
                     fit: BoxFit.contain,
                     errorBuilder: (_, __, ___) =>
                         const Center(child: Text('Cannot preview image')),
@@ -790,6 +844,11 @@ class _WorkspaceState extends State<Workspace> {
             label: Text(busy ? 'Processing…' : 'Enhance & extract'),
           ),
         ),
+        if (recognizing)
+          TextButton(onPressed: stopScan, child: const Text('Stop scan')),
+        if (!busy && image.isNotEmpty && step != 3)
+          TextButton(onPressed: () => go(5), child: const Text('New invoice')),
+        if (!busy && step == 2 && fields.containsKey('items')) invoiceSummary(),
         if (status.isNotEmpty) ...[
           const SizedBox(height: 12),
           Text(
@@ -970,7 +1029,8 @@ class _WorkspaceState extends State<Workspace> {
                   ),
                 ),
               ),
-          if (fields.containsKey('items') || fields.containsKey('total')) ...[
+          if (image.isEmpty &&
+              (fields.containsKey('items') || fields.containsKey('total'))) ...[
             invoiceSummary(),
             const SizedBox(height: 16),
           ],

@@ -52,3 +52,6 @@ void download(String data, String name, String type) {
 void pdf(String data, String name) {
   bridge.invokeMethod('pdf', {'data': jsonDecode(data), 'name': name});
 }
+
+void cancelScan() {}
+String scanProgress() => "";

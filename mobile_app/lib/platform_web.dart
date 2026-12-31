@@ -28,3 +28,9 @@ Future<String> translate(String text, String lang) async =>
 void download(String data, String name, String type) =>
     _download(data.toJS, name.toJS, type.toJS);
 void pdf(String data, String name) => _pdf(data.toJS, name.toJS);
+
+@JS('smartCancel')
+external void cancelScan();
+@JS('smartProgress')
+external JSString _progress();
+String scanProgress() => _progress().toDart;
