@@ -6,7 +6,7 @@ from .ocr import recognize
 from .ai_router import route, availability
 from . import storage
 from .learning import train, decode, preferred_variant, provider_feedback, retrieve, embed, pairs
-import uuid,os,io,json,asyncio
+import uuid,os,io,json,asyncio,datetime
 import httpx
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
