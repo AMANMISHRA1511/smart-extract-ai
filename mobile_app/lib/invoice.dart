@@ -239,6 +239,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
   );
   var table = false, detected = false, incomplete = false;
   final rows = <Map<String, String>>[];
+  final seenRows = <String>{};
   final tableLines = <String>[];
   final sourceLines = text.split('\n');
   for (var lineIndex = 0; lineIndex < sourceLines.length; lineIndex++) {
@@ -303,13 +304,14 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
       if (suspect) 'ocr_unit_price': m.group(3)!,
       'amount': a == null ? '' : formatMoney(a),
     };
-    rows.add(item);
+    final rowKey =
+        '${description.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '')}|$q';
+    if (seenRows.add(rowKey)) rows.add(item);
   }
   // ML Kit sometimes returns each table cell as its own text line. When
   // the normal one-line parser found nothing, join short sliding windows from
   // the detected table and retry the same strict 4-column row pattern.
   final fallbackLines = tableLines.isNotEmpty ? tableLines : sourceLines;
-  final canAddRecoveredRows = rows.isEmpty;
   if (fallbackLines.length >= 2) {
     for (var start = 0; start < fallbackLines.length; start++) {
       for (var width = 2; width <= 5 && start + width <= fallbackLines.length; width++) {
@@ -339,9 +341,9 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
             (existing['amount'] == candidate['amount'] ||
                 (existing['amount'] ?? '').isEmpty));
         if (duplicateIndex < 0) {
-          // Avoid manufacturing extra rows by joining adjacent invoice lines.
-          // Recovery adds rows only when the standard parser found none.
-          if (canAddRecoveredRows) rows.add(candidate);
+          // Recovered rows must satisfy printed quantity × unit price = amount
+          // (or a single missing decimal correction), so partial OCR remains useful.
+          rows.add(candidate);
         } else if ((rows[duplicateIndex]['unit_price'] ?? '').isEmpty &&
             (candidate['unit_price'] ?? '').isNotEmpty) {
           rows[duplicateIndex] = candidate;
