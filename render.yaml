@@ -10,9 +10,7 @@ services:
         value: production
       - key: ALLOW_CLOUD_DOCUMENTS
         value: "false"
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_ANON_KEY
+      - key: GOOGLE_OAUTH_CLIENT_ID
         sync: false
       - key: DATABASE_URL
         sync: false

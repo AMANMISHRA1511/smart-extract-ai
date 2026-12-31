@@ -10,6 +10,9 @@ import 'invoice.dart';
 import 'platform_native.dart'
     if (dart.library.js_interop) 'platform_web.dart'
     as platform;
+import 'native_auth_stub.dart'
+    if (dart.library.io) 'native_auth.dart'
+    as nativeAuth;
 
 const navy = Color(0xff242520),
     teal = Color(0xffc44915),
@@ -61,6 +64,11 @@ class Workspace extends StatefulWidget {
 }
 
 class _WorkspaceState extends State<Workspace> {
+  bool nativeSignedIn = false, nativeBusy = false, nativeNeedsProfile = false;
+  String nativeUserId = '', nativeEmail = '', nativeGoogleName = '', nativeError = '';
+  final nativeName = TextEditingController();
+  final nativeShop = TextEditingController();
+  final nativePhone = TextEditingController();
   int page = 0, step = 0, revision = 1, learned = 0, retrieved = 0;
   bool busy = false,
       learn = false,
@@ -76,7 +84,7 @@ class _WorkspaceState extends State<Workspace> {
       variant = '',
       provider = 'Local OCR + pattern decoder',
       query = '',
-      api = '',
+      api = const String.fromEnvironment('API_BASE_URL'),
       token = '',
       draftId = '';
   final fields = <String, String>{};
@@ -90,6 +98,7 @@ class _WorkspaceState extends State<Workspace> {
   @override
   void initState() {
     super.initState();
+    connected = api.trim().isNotEmpty;
     final last = platform.read('se_currency');
     if (['INR', 'USD', 'EUR', 'GBP'].contains(last)) currency = last;
     try {
@@ -120,6 +129,9 @@ class _WorkspaceState extends State<Workspace> {
 
   @override
   void dispose() {
+    nativeName.dispose();
+    nativeShop.dispose();
+    nativePhone.dispose();
     draftTimer?.cancel();
     searchCtrl.dispose();
     rawCtrl.dispose();
@@ -134,6 +146,129 @@ class _WorkspaceState extends State<Workspace> {
         SnackBar(content: Text(s), behavior: SnackBarBehavior.floating),
       );
   }
+
+  Future<void> signInMobileWithGoogle() async {
+    if (nativeBusy) return;
+    setState(() { nativeBusy = true; nativeError = ''; });
+    try {
+      final account = await nativeAuth.signInWithGoogle();
+      final rawProfile = platform.read('se_native_profile_v1');
+      Map<String, dynamic> saved = {};
+      if (rawProfile.isNotEmpty) {
+        final value = jsonDecode(rawProfile);
+        if (value is Map) saved = Map<String, dynamic>.from(value);
+      }
+      if ((saved['google_id'] ?? '').toString().isNotEmpty &&
+          saved['google_id'] != account['id']) {
+        throw StateError('Sign in with the Google account previously used on this device.');
+      }
+      nativeUserId = account['id']!;
+      nativeEmail = account['email']!;
+      nativeGoogleName = account['name']!;
+      token = account['id_token']!;
+      nativeName.text = (saved['name'] ?? nativeGoogleName).toString();
+      nativeShop.text = (saved['shop'] ?? '').toString();
+      nativePhone.text = (saved['phone'] ?? '').toString();
+      setState(() {
+        nativeNeedsProfile = saved['google_id'] != account['id'];
+        nativeSignedIn = !nativeNeedsProfile;
+      });
+    } catch (e) {
+      setState(() => nativeError = e.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => nativeBusy = false);
+    }
+  }
+
+  void saveMobileProfile() {
+    final phone = nativePhone.text.replaceAll(RegExp(r'[^0-9]'), '');
+    final number = phone.startsWith('91') && phone.length == 12
+        ? phone.substring(2) : phone;
+    if (nativeName.text.trim().isEmpty || nativeShop.text.trim().isEmpty) {
+      setState(() => nativeError = 'Enter your full name and shop or business name.');
+      return;
+    }
+    if (!RegExp(r'^[6-9]\d{9}$').hasMatch(number)) {
+      setState(() => nativeError = 'Enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    final profile = <String, String>{
+      'google_id': nativeUserId,
+      'email': nativeEmail,
+      'name': nativeName.text.trim(),
+      'shop': nativeShop.text.trim(),
+      'phone': '+91$number',
+    };
+    if (!platform.save('se_native_profile_v1', jsonEncode(profile))) {
+      setState(() => nativeError = 'Could not save the profile on this device.');
+      return;
+    }
+    setState(() { nativeNeedsProfile = false; nativeSignedIn = true; nativeError = ''; });
+  }
+
+  Future<void> signOutMobileGoogle() async {
+    try { await nativeAuth.signOutGoogle(); } catch (_) {}
+    if (mounted) setState(() { nativeSignedIn = false; nativeNeedsProfile = false; nativeUserId = ''; token = ''; });
+  }
+
+  Widget mobileSignIn() => Scaffold(
+    backgroundColor: bg,
+    body: SafeArea(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Card(
+              color: Colors.white,
+              elevation: 1,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Icon(Icons.layers_rounded, size: 42, color: teal),
+                    const SizedBox(height: 14),
+                    Text(nativeNeedsProfile ? 'Set up your business profile' : 'Sign in to SmartExtract',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 25, fontWeight: FontWeight.bold, color: navy)),
+                    const SizedBox(height: 8),
+                    Text(nativeNeedsProfile ? 'Verified Google account · $nativeEmail' : 'Continue with your Google account to manage invoices.',
+                      textAlign: TextAlign.center, style: const TextStyle(color: muted)),
+                    const SizedBox(height: 24),
+                    if (!nativeNeedsProfile) FilledButton.icon(
+                      onPressed: nativeBusy ? null : signInMobileWithGoogle,
+                      icon: nativeBusy ? const SizedBox(width: 19, height: 19, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.account_circle_outlined),
+                      label: Text(nativeBusy ? 'Connecting to Google…' : 'Continue with Google'),
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    ),
+                    if (nativeNeedsProfile) ...[
+                      TextField(controller: nativeName, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Full name')),
+                      const SizedBox(height: 12),
+                      TextField(controller: nativeShop, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Shop or business name')),
+                      const SizedBox(height: 12),
+                      TextField(controller: nativePhone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile number', prefixText: '+91 ')),
+                      const SizedBox(height: 8),
+                      const Text('Phone number is for customer contact. No SMS verification is sent.', style: TextStyle(color: muted, fontSize: 13)),
+                      const SizedBox(height: 16),
+                      FilledButton(onPressed: saveMobileProfile, child: const Text('Save profile and continue')),
+                    ],
+                    if (nativeError.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Text(nativeError, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xffaf3020))),
+                    ],
+                    const SizedBox(height: 12),
+                    const Text('Your billing documents stay on this device.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 
   Timer? draftTimer;
   String previewSource = '';
@@ -3274,6 +3409,7 @@ class _WorkspaceState extends State<Workspace> {
   );
   @override
   Widget build(BuildContext context) {
+    if (!kIsWeb && !nativeSignedIn) return mobileSignIn();
     final wide = MediaQuery.sizeOf(context).width > 800;
     final idx = page == 5 ? 2 : page;
     return Scaffold(
@@ -3298,6 +3434,12 @@ class _WorkspaceState extends State<Workspace> {
           ),
         ),
         actions: [
+          if (!kIsWeb)
+            IconButton(
+              tooltip: 'Sign out',
+              onPressed: signOutMobileGoogle,
+              icon: const Icon(Icons.logout_rounded),
+            ),
           if (kIsWeb)
             IconButton(
               tooltip: 'App lock',

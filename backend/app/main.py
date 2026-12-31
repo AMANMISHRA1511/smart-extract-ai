@@ -19,14 +19,27 @@ origins=[s.strip() for s in os.getenv("CORS_ORIGINS","").split(",") if s.strip()
 if origins:app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=["GET","POST","PATCH","DELETE"],allow_headers=["Authorization","Content-Type"])
 
 async def owner(authorization: str|None=Header(default=None)):
-    if storage.auth_configured():
+    google_client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID","").strip()
+    if google_client_id:
         if not authorization or not authorization.startswith("Bearer "):raise HTTPException(401,"Sign in required")
-        async with httpx.AsyncClient(timeout=12) as c:
-            r=await c.get(os.environ["SUPABASE_URL"].rstrip("/")+"/auth/v1/user",headers={"apikey":os.environ["SUPABASE_ANON_KEY"],"Authorization":authorization})
-        if r.status_code!=200:raise HTTPException(401,"Invalid session")
-        return r.json()["id"]
-    if os.getenv("APP_ENV","development")=="production":raise HTTPException(503,"Supabase authentication is not configured")
+        try:
+            claims=await asyncio.to_thread(verify_google_id_token,authorization[7:],google_client_id)
+        except ValueError as e:raise HTTPException(401,"Invalid Google sign-in token") from e
+        return claims["sub"]
+    if os.getenv("APP_ENV","development")=="production":raise HTTPException(503,"Google OAuth is not configured")
     return "local-development"
+
+def verify_google_id_token(token:str,client_id:str):
+    """Verify Google's signed ID token and enforce this app's OAuth audience."""
+    try:
+        from google.auth.transport.requests import Request
+        from google.oauth2 import id_token
+        claims=id_token.verify_oauth2_token(token,Request(),audience=client_id)
+        if claims.get("email_verified") is not True or not claims.get("sub"):
+            raise ValueError("Google account is not verified")
+        return claims
+    except Exception as e:
+        raise ValueError("Google token verification failed") from e
 
 @app.get("/api/v1/health")
 def health():return {"status":"ok","cloud_configured":storage.configured(),"free_only":True,"mode":"cloud" if storage.configured() else "local-development"}

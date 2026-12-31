@@ -57,15 +57,31 @@ python -m uvicorn app.main:app --reload
 Use `http://127.0.0.1:8000/docs` for API testing. Development SQLite is not an internet-ready
 multi-user deployment. Production requires configuration as described below.
 
-## Single Render + Supabase deployment
+## Render + Neon + Google OAuth
 
-1. Create your free Supabase project. In SQL Editor, apply `supabase/migrations/001_schema.sql`.
-2. Create a Render Docker web service using this GitHub repository and `render.yaml`.
-3. Add SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY to Render environment.
-   **Never** place the service-role key in Flutter or GitHub. Set CORS_ORIGINS to your exact web
-   origin(s), not a wildcard. Keep APP_ENV=production. Use Supabase Auth to create sessions.
-4. This consumer build hides technical configuration and runs locally. Use the backend API separately for cloud integrations.
-5. Cloud teachers are disabled by default. Configure only models/accounts that currently
+The SmartExtract FastAPI service runs on Render and uses Neon Postgres with pgvector.
+Set `DATABASE_URL` to the Neon pooled connection string in Render. Keep it private.
+The Neon schema is `backend/migrations/001_pgvector.sql` and is already applied to
+the SmartExtract Neon database.
+
+For direct Google sign-in, create a Google OAuth Web application client and set its
+client ID as `GOOGLE_OAUTH_CLIENT_ID` in Render. Create an Android OAuth client for
+package `com.smartextract.smart_extract_ai` and register the SHA-1 certificate for
+each build type. Flutter gets the Web client ID as `GOOGLE_SERVER_CLIENT_ID`:
+
+```
+cd mobile_app
+flutter pub get
+flutter build apk --release \
+  --dart-define=API_BASE_URL=https://smart-extract-ai-fr8l.onrender.com \
+  --dart-define=GOOGLE_SERVER_CLIENT_ID=<Google-Web-client-ID>
+```
+
+The backend validates Google's signed ID token and uses its stable subject ID as
+the owner key. No Supabase Auth project or OAuth client secret is needed.
+Set `CORS_ORIGINS` only when using Flutter Web, with exact app origins.
+
+Cloud teachers are disabled by default. Configure only models/accounts that currently
    qualify for no-billing usage and acceptable retention; use the backend.env.example variable
    names (actual file: backend/.env.example). Models/providers change. Gemini, Groq,
    Cloudflare Workers AI and OpenRouter adapters are provided. For OpenRouter, the model must
@@ -75,7 +91,8 @@ multi-user deployment. Production requires configuration as described below.
 The free-only router observes success, quota, errors and review quality. No API request is
 made when the provider is unconfigured or in cooldown. A failure returns to local rules and
 RAG. No service or free quota guarantees unlimited availability. Local processing avoids a
-backend cold start. Production Render and Supabase were not deployed or live-tested here.
+backend cold start. The Render API is deployed; Google OAuth still requires the client IDs
+described above, and native device builds must be tested with the matching signing keys.
 
 ## Adaptive model architecture
 
