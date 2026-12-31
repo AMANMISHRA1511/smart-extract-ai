@@ -240,8 +240,20 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
   var table = false, detected = false, incomplete = false;
   final rows = <Map<String, String>>[];
   final tableLines = <String>[];
-  for (final line in text.split('\n')) {
-    if (header.hasMatch(line)) {
+  final sourceLines = text.split('\n');
+  for (var lineIndex = 0; lineIndex < sourceLines.length; lineIndex++) {
+    final line = sourceLines[lineIndex];
+    final nearbyHeaderText = sourceLines.skip(lineIndex).take(5).join(' ');
+    final splitHeader = RegExp(
+      r'\\b(?:description|item|product|particulars)\\b',
+      caseSensitive: false,
+    ).hasMatch(line) &&
+        RegExp(r'\\b(?:qty|quantity)\\b', caseSensitive: false)
+            .hasMatch(nearbyHeaderText) &&
+        RegExp(r'\\b(?:unit\\s*price|rate|price|amount|total)\\b',
+                caseSensitive: false)
+            .hasMatch(nearbyHeaderText);
+    if (header.hasMatch(line) || splitHeader) {
       table = true;
       detected = true;
       continue;
