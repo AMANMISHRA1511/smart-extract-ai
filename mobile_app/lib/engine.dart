@@ -306,7 +306,6 @@ String? missingCalculation(Map f) {
     return 'No item amounts found. Add quantity and unit price, or enter the subtotal.';
   if (rows.isNotEmpty && f['calculated_subtotal'] == null)
     return 'Check quantity and price for every item.';
-  if (f['calculated_grand_total'] == null)
-    return 'Enter tax or GST amounts. Enter 0 for a tax-free invoice.';
+
   return null;
 }

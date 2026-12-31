@@ -68,12 +68,17 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     if (v != null && v.isNotEmpty) f[k] = v;
   }
 
-  put(
-    'invoice_number',
-    r'\b(?:invoice|inv\.?|bill|receipt)\s*(?:no\.?|number|#|नंबर|क्रमांक)\s*[:#-]?\s*(' +
+  final id = first(
+    r'\b(?:[i1l][nr]v(?:[o0a][i1l]ce)?\.?|bill|receipt)\s*(?:n[o0º]\.?|number|num\.?|#|नंबर|क्रमांक|id)\s*[:#-]?\s*(' +
         idPattern +
         r')',
   );
+  if (id != null && RegExp(r'\d').hasMatch(id)) {
+    final numeric = RegExp(r'^\d[\dOo]{4,}$').hasMatch(id);
+    f['invoice_number'] = numeric ? id.replaceAll(RegExp('[Oo]'), '0') : id;
+    if (numeric && id != f['invoice_number'])
+      f['ocr_review_note'] = 'Check the invoice number against the image.';
+  }
   final date = first(
     r'\b(?:invoice\s*date|bill\s*date|date|दिनांक|तारीख)\s*:?[\t ]*(' +
         datePattern +
@@ -124,6 +129,12 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
       multiLine: true,
     ).allMatches(text).toList();
     if (matches.isNotEmpty) f[e.key] = matches.last.group(1)!;
+  }
+  if ((f['tax'] ?? '').isEmpty) {
+    final t = first(
+      r'^[ \t]*(?:sales\s+tax|tax|gst|vat|t[a4]x|ax)\s*[:=]?\s*(?:\(?\d+(?:\.\d+)?\s*%\)?\s*)?([$₹£€]?\s*\d[\d,]*\.\d{1,2})[ \t]*$',
+    );
+    if (t != null) f['tax'] = t;
   }
   final currency = first(r'\b(USD|INR|EUR|GBP|CAD|AUD|NZD|JPY|AED)\b');
   if (currency != null) {
@@ -201,10 +212,17 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
       incomplete = true;
     }
     if (a == null) incomplete = true;
+    final suspect =
+        !m.group(3)!.contains('.') &&
+        p >= 1000 &&
+        (a == null || (q * p - a).abs() > 0.01) &&
+        RegExp(r'[$₹£€]').hasMatch(line);
+    if (suspect) incomplete = true;
     final item = {
       'description': description,
       'quantity': fmtQty(q),
-      'unit_price': formatMoney(p),
+      'unit_price': suspect ? '' : formatMoney(p),
+      if (suspect) 'ocr_unit_price': m.group(3)!,
       'amount': a == null ? '' : formatMoney(a),
     };
     final score = a != null && (q * p - a).abs() <= .01
@@ -299,14 +317,15 @@ void recalculate(Map<String, String> f) {
             ].fold<double>(0, (s, k) => s + (parseMoney(f[k] ?? '') ?? 0))
           : null);
   final discount = parseMoney(f['discount'] ?? '') ?? 0;
-  if (subtotal != null && tax != null) {
+  if (subtotal != null) {
     final calculated =
         ((subtotal * 100).round() +
-            (tax * 100).round() -
+            ((tax ?? 0) * 100).round() -
             (discount * 100).round()) /
         100;
     f['calculated_grand_total'] = formatMoney(calculated);
-    if (subtotal > 0) f['tax_rate'] = (tax / subtotal * 100).toStringAsFixed(2);
+    if (subtotal > 0 && tax != null)
+      f['tax_rate'] = (tax / subtotal * 100).toStringAsFixed(2);
     if (printed != null) {
       final delta = calculated - printed;
       f['total_difference'] = formatMoney(delta);

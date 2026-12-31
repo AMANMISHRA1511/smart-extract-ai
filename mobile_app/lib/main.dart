@@ -89,6 +89,8 @@ class _WorkspaceState extends State<Workspace> {
   @override
   void initState() {
     super.initState();
+    final last = platform.read('se_currency');
+    if (['INR', 'USD', 'EUR', 'GBP'].contains(last)) currency = last;
     try {
       final r = platform.read('se_records_v1');
       if (r.isNotEmpty)
@@ -98,6 +100,8 @@ class _WorkspaceState extends State<Workspace> {
       final d = platform.read('se_draft_v1');
       if (d.isNotEmpty) {
         final m = jsonDecode(d);
+        editingScan = m['editingScan'];
+        scannedSale = m['scannedSale'] ?? true;
         fileName = m['name'] ?? '';
         raw = m['raw'] ?? '';
         rawCtrl.text = raw;
@@ -154,6 +158,8 @@ class _WorkspaceState extends State<Workspace> {
     if (step == 3) return;
     final payload = jsonEncode({
       'name': fileName,
+      'editingScan': editingScan,
+      'scannedSale': scannedSale,
       'raw': raw,
       'fields': fields,
       'language': language,
@@ -166,6 +172,8 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   void reset() {
+    editingScan = null;
+    scannedSale = true;
     draftTimer?.cancel();
     setState(() {
       fileName = '';
@@ -396,6 +404,10 @@ class _WorkspaceState extends State<Workspace> {
     if (invoiceMode && result['document_type'] == 'general_document')
       result['document_type'] = 'invoice';
     ensureInvoice(result);
+    if (invoiceCandidate(result)) {
+      result.putIfAbsent('paid', () => '');
+      if ((result['currency'] ?? '').isEmpty) result['currency'] = currency;
+    }
     if (invoiceCandidate(result)) result.putIfAbsent('discount', () => '');
     recalculate(result);
     if (translationWarnings.isNotEmpty)
@@ -492,6 +504,17 @@ class _WorkspaceState extends State<Workspace> {
     b.dispose();
   }
 
+  bool scannedSale = true;
+  String? editingScan;
+  void selectMoney(String code) {
+    if (['INR', 'USD', 'EUR', 'GBP'].contains(code) &&
+        cart.isEmpty &&
+        price.isEmpty) {
+      currency = code;
+      platform.save('se_currency', code);
+    }
+  }
+
   Future<void> approve() async {
     if (!confirm || busy) return;
     recalculate(fields);
@@ -500,18 +523,59 @@ class _WorkspaceState extends State<Workspace> {
       toast(errors.first);
       return;
     }
+    final output = structuredFields(fields, acknowledged: confirm);
+    final sale = invoiceCandidate(fields) && scannedSale;
+    if (sale) {
+      final code = (fields['currency'] ?? '').trim().toUpperCase();
+      if (!['INR', 'USD', 'GBP', 'EUR'].contains(code))
+        return toast('Choose INR, USD, EUR or GBP in the currency field.');
+      final total =
+          parseMoney(fields['total'] ?? '') ??
+          parseMoney(fields['calculated_grand_total'] ?? '');
+      final paidText = (fields['paid'] ?? '').trim();
+      final received = paidText.isEmpty ? 0.0 : parseMoney(paidText);
+      if (total == null ||
+          total < 0 ||
+          received == null ||
+          received < 0 ||
+          received > total)
+        return toast('Check the invoice total and amount received.');
+      final id = (fields['invoice_number'] ?? '').trim();
+      if (id.isNotEmpty &&
+          records.any(
+            (d) =>
+                value(d, 'entry') == 'sale' &&
+                value(d, 'invoice_number').toLowerCase() == id.toLowerCase() &&
+                value(d, 'currency') == code &&
+                value(d, 'vendor_name').trim().toLowerCase() ==
+                    (fields['vendor_name'] ?? '').trim().toLowerCase() &&
+                d['id'] != editingScan,
+          ))
+        return toast('This invoice is already in sales. Check its number.');
+      output.addAll({
+        'entry': 'sale',
+        'currency': code,
+        'total': formatMoney(total),
+        'paid': formatMoney(received),
+        'customer_name': (fields['customer_name'] ?? '').trim().isEmpty
+            ? 'Walk-in'
+            : fields['customer_name'],
+      });
+    } else {
+      output.remove('entry');
+    }
     final doc = <String, dynamic>{
-      'id': DateTime.now().microsecondsSinceEpoch.toString(),
+      'id': editingScan ?? DateTime.now().microsecondsSinceEpoch.toString(),
       'name': fileName.isEmpty ? 'Manual document' : fileName,
       'saved': DateTime.now().toIso8601String(),
-      'fields': structuredFields(fields, acknowledged: confirm),
+      'fields': output,
       'raw': raw,
       'learn': learn,
       'quality': quality,
       'variant': variant,
       'provider': provider,
     };
-    final updated = [doc, ...records];
+    final updated = [doc, ...records.where((d) => d["id"] != editingScan)];
     if (!platform.save('se_records_v1', jsonEncode(updated))) {
       toast('Local storage is full. Export your data first.');
       return;
@@ -520,7 +584,11 @@ class _WorkspaceState extends State<Workspace> {
       records = updated;
       step = 3;
       confirm = false;
-      status = 'Verified document saved to this device.';
+      editingScan = null;
+      if (sale) selectMoney(output['currency']);
+      status = sale
+          ? 'Added to sales · ${output["currency"]} ${output["total"]}'
+          : 'Saved as a document only.';
     });
     platform.save('se_draft_v1', '');
     if (connected && draftId.isNotEmpty) {
@@ -576,6 +644,7 @@ class _WorkspaceState extends State<Workspace> {
     }
     reset();
     setState(() {
+      editingScan = d['id'];
       raw = d['raw']?.toString() ?? '';
       rawCtrl.text = raw;
       fields.addAll(rules(raw, 'eng'));
@@ -585,15 +654,31 @@ class _WorkspaceState extends State<Workspace> {
             e.key != 'items')
           fields[e.key] = e.value.toString();
       }
-      if (parseItems(d['fields']['items']).isNotEmpty)
-        fields['items'] = jsonEncode(d['fields']['items']);
+      final oldRows = parseItems(d['fields']['items']);
+      if (oldRows.isNotEmpty) {
+        for (final row in oldRows) {
+          final p = parseMoney(row['unit_price'] ?? '') ?? 0;
+          final q = parseMoney(row['quantity'] ?? '') ?? 0;
+          final printed = parseMoney(row['amount'] ?? '');
+          if (p >= 1000 &&
+              p == p.roundToDouble() &&
+              (printed == null || (p * q - printed).abs() > 0.01)) {
+            row['ocr_unit_price'] = row['unit_price']!;
+            row['unit_price'] = '';
+            fields['ocr_review_note'] =
+                'Check missing decimal points in the unit prices before approving.';
+          }
+        }
+        fields['items'] = jsonEncode(oldRows);
+      }
       fields['document_type'] = 'invoice';
       ensureInvoice(fields);
+      fields.putIfAbsent('paid', () => '');
       fileName = 'Corrected ${d["name"]}';
       page = 1;
       step = 2;
       status =
-          'Check the date and enter missing amounts. Approval saves a corrected copy.';
+          'Check the date and enter missing amounts. Approval updates this record.';
     });
     checkpoint();
   }
@@ -611,6 +696,15 @@ class _WorkspaceState extends State<Workspace> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (invoiceCandidate(d['fields']) &&
+                    value(d, 'entry') != 'sale')
+                  TextButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      repair(d);
+                    },
+                    child: const Text('Review & add to sales'),
+                  ),
                 if (invoiceCandidate(d['fields']))
                   invoiceSummary({
                     for (final e in (d['fields'] as Map).entries)
@@ -1062,6 +1156,22 @@ class _WorkspaceState extends State<Workspace> {
               }),
               child: const Text('Calculate as invoice'),
             ),
+          if (invoiceCandidate(fields))
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Add to sales dashboard'),
+              subtitle: Text(
+                scannedSale
+                    ? 'Uses printed total when available. Blank payment means unpaid.'
+                    : 'Document only. Use for supplier purchases.',
+              ),
+              value: scannedSale,
+              onChanged: (v) => setState(() {
+                scannedSale = v;
+                checkpoint();
+                confirm = false;
+              }),
+            ),
           if (fields.containsKey('items')) invoiceSummary(),
           if (missingCalculation(fields) != null)
             Text(
@@ -1073,10 +1183,24 @@ class _WorkspaceState extends State<Workspace> {
             const SizedBox(height: 16),
           ],
           ...[
-                for (final k in ['tax', 'discount', 'total', 'subtotal'])
+                for (final k in [
+                  'invoice_number',
+                  'paid',
+                  'tax',
+                  'discount',
+                  'total',
+                  'subtotal',
+                ])
                   if (fields.containsKey(k)) k,
                 ...fields.keys.where(
-                  (k) => !['tax', 'discount', 'total', 'subtotal'].contains(k),
+                  (k) => ![
+                    'invoice_number',
+                    'paid',
+                    'tax',
+                    'discount',
+                    'total',
+                    'subtotal',
+                  ].contains(k),
                 ),
               ]
               .where(
@@ -1096,7 +1220,11 @@ class _WorkspaceState extends State<Workspace> {
                           key: ValueKey('$editorVersion-$k'),
                           initialValue: fields[k],
                           decoration: InputDecoration(
-                            labelText: k.replaceAll('_', ' '),
+                            labelText: k == 'tax'
+                                ? 'Tax amount (optional)'
+                                : k == 'paid'
+                                ? 'Amount received'
+                                : k.replaceAll('_', ' '),
                           ),
                           onChanged: (v) {
                             fields[k] = v;
@@ -1251,6 +1379,10 @@ class _WorkspaceState extends State<Workspace> {
             ),
           for (var i = 0; i < items.length; i++) ...[
             const Divider(height: 18),
+            if (items[i].containsKey('ocr_unit_price'))
+              Text(
+                'Check price read as ${items[i]["ocr_unit_price"]}. Enter the correct amount below.',
+              ),
             Row(
               children: [
                 Expanded(
@@ -1374,7 +1506,17 @@ class _WorkspaceState extends State<Workspace> {
           if ((fields['subtotal'] ?? '').isNotEmpty)
             amountRow('Printed subtotal', 'subtotal'),
           amountRow('Calculated item subtotal', 'calculated_subtotal'),
-          amountRow('Tax', 'tax'),
+          if ((fields['tax'] ?? '').isNotEmpty)
+            amountRow('Tax', 'tax')
+          else if ([
+            'cgst',
+            'sgst',
+            'igst',
+          ].any((k) => (fields[k] ?? '').isNotEmpty)) ...[
+            for (final k in ['cgst', 'sgst', 'igst'])
+              if ((fields[k] ?? '').isNotEmpty) amountRow(k.toUpperCase(), k),
+          ] else
+            const Text('No tax added'),
           if (fields.containsKey('tax_rate'))
             Text(
               'Effective tax rate: ${fields['tax_rate']}%',
@@ -1384,11 +1526,7 @@ class _WorkspaceState extends State<Workspace> {
             amountRow('Discount', 'discount'),
           const Divider(),
           amountRow('Printed invoice total', 'total', bold: true),
-          amountRow(
-            'Total with added tax',
-            'calculated_grand_total',
-            bold: true,
-          ),
+          amountRow('Calculated total', 'calculated_grand_total', bold: true),
           if (fields.containsKey('total_difference'))
             amountRow('Difference (calculated − printed)', 'total_difference'),
           if ((fields['ocr_review_note'] ?? '').isNotEmpty)
@@ -2062,6 +2200,24 @@ class _WorkspaceState extends State<Workspace> {
           ),
         ),
         if (home) ...[
+          for (final code in ['INR', 'USD', 'EUR', 'GBP'])
+            if (code != currency &&
+                records.any(
+                  (d) =>
+                      value(d, 'entry') == 'sale' &&
+                      value(d, 'currency') == code,
+                ))
+              TextButton(
+                onPressed: () => setState(() => selectMoney(code)),
+                child: Text('View $code sales'),
+              ),
+          if (records.any(
+            (d) => invoiceCandidate(d['fields']) && value(d, 'entry') != 'sale',
+          ))
+            TextButton(
+              onPressed: () => go(2),
+              child: const Text('Review saved invoices outside sales'),
+            ),
           today(),
           titleLine('Quick access'),
           pair(
@@ -2454,7 +2610,7 @@ class _WorkspaceState extends State<Workspace> {
             onChanged: (v) {
               if (cart.isNotEmpty || price.isNotEmpty)
                 return toast('Finish the current sale first.');
-              setState(() => currency = v!);
+              setState(() => selectMoney(v!));
             },
           ),
           const SizedBox(width: 16),
@@ -2475,7 +2631,7 @@ class _WorkspaceState extends State<Workspace> {
                       Expanded(
                         child: Text(
                           fields['calculated_grand_total'] != null
-                              ? 'Total with added tax'
+                              ? 'Calculated total'
                               : 'Item subtotal',
                           style: const TextStyle(color: Colors.white),
                         ),

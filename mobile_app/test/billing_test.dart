@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_extract_ai/main.dart';
@@ -107,5 +108,62 @@ Total $50.10""";
     await t.pumpAndSettle();
     expect(find.text('USD 57.61'), findsWidgets);
     expect(find.text('USD 50.10'), findsOneWidget);
+  });
+  testWidgets('approval adds scanned sales in their own currency without tax', (
+    t,
+  ) async {
+    await t.pumpWidget(const SmartExtractApp());
+    await t.pumpAndSettle();
+    final dynamic state = t.state(find.byType(Workspace));
+    state.records = <Map<String, dynamic>>[];
+    state.go(1);
+    await t.pumpAndSettle();
+    state.rawCtrl.text = r"""Irvoice No. 7O123456 Customer code: A
+Prepared for Example
+Description Qty Unit Price Total
+Paper 2 $15.00 $30.00
+Total $30.00""";
+    await state.extractText();
+    await t.pumpAndSettle();
+    expect(state.fields['invoice_number'], '70123456');
+    expect(state.fields['calculated_grand_total'], '30.00');
+    state.fields['paid'] = '10';
+    state.confirm = true;
+    final temp = Directory.systemTemp.createTempSync('billing-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    await IOOverrides.runZoned(() async {
+      await state.approve();
+    }, getSystemTempDirectory: () => Directory('${temp.path}/tmp'));
+    await t.pumpAndSettle();
+    expect(state.currency, 'USD');
+    expect(state.sales.length, 1);
+    expect(state.due(state.sales.first), 2000);
+    state.go(0);
+    await t.pumpAndSettle();
+    expect(find.text('USD 30.00'), findsWidgets);
+    expect(find.text('USD 20.00'), findsWidgets);
+    final old = <String, dynamic>{
+      'id': 'old',
+      'name': 'Scan',
+      'raw': 'Invoice No. B-27\nTax 1.25',
+      'fields': {
+        'document_type': 'invoice',
+        'currency': 'USD',
+        'subtotal': '10.00',
+        'total': '11.25',
+      },
+    };
+    state.records = <Map<String, dynamic>>[old];
+    await IOOverrides.runZoned(() async {
+      state.repair(old);
+      expect(state.fields['tax'], '1.25');
+      state.confirm = true;
+      await state.approve();
+    }, getSystemTempDirectory: () => Directory('${temp.path}/tmp'));
+    await t.pumpAndSettle();
+    expect(state.sales.length, 1);
+    expect(state.records.length, 1);
+    expect(state.sales.first['id'], 'old');
+    expect(state.due(state.sales.first), 1125);
   });
 }
