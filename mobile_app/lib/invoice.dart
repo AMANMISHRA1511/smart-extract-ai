@@ -246,12 +246,12 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     final line = sourceLines[lineIndex].trim();
     final nearbyHeaderText = sourceLines.skip(lineIndex).take(5).join(' ');
     final splitHeader =
-        RegExp(r'\\b(?:description|item|product|particulars)\\b',
+        RegExp(r'\b(?:description|item|product|particulars)\b',
                 caseSensitive: false)
             .hasMatch(line) &&
-        RegExp(r'\\b(?:qty|quantity)\\b', caseSensitive: false)
+        RegExp(r'\b(?:qty|quantity)\b', caseSensitive: false)
             .hasMatch(nearbyHeaderText) &&
-        RegExp(r'\\b(?:unit\\s*price|rate|price|amount|total)\\b',
+        RegExp(r'\b(?:unit\s*price|rate|price|amount|total)\b',
                 caseSensitive: false)
             .hasMatch(nearbyHeaderText);
     if (header.hasMatch(line) || splitHeader) {
@@ -261,13 +261,13 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     }
     if (table &&
         RegExp(
-          r'^\\s*(?:qty|quantity|unit\\s*price|rate|amount|total)\\s*:?[\\t ]*$',
+          r'^\s*(?:qty|quantity|unit\s*price|rate|amount|total)\s*:?[\t ]*$',
           caseSensitive: false,
         ).hasMatch(line)) {
       continue;
     }
     if (RegExp(
-      r'^\\s*(?:sub\\s*total|grand\\s*total|invoice\\s*total|total\\s*tax|tax|payment\\s+terms|notes|address)\\b',
+      r'^\s*(?:sub\s*total|grand\s*total|invoice\s*total|total\s*tax|tax|payment\s+terms|notes|address)\b',
       caseSensitive: false,
     ).hasMatch(line)) {
       table = false;
@@ -280,7 +280,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     final m = match ?? partial.firstMatch(line);
     if (table && match == null) tableLines.add(line);
     if (m == null) {
-      if (RegExp(r'\\d.*[$₹€£]|[$₹€£].*\\d').hasMatch(line)) incomplete = true;
+      if (RegExp(r'\d.*[$₹€£]|[$₹€£].*\d').hasMatch(line)) incomplete = true;
       continue;
     }
     final q = double.tryParse(m.group(2)!);
@@ -328,7 +328,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
             .skip(start)
             .take(width)
             .join(' ')
-            .replaceAll(RegExp(r'\\s+'), ' ')
+            .replaceAll(RegExp(r'\s+'), ' ')
             .trim();
         final match = row.firstMatch(joined);
         if (match == null) continue;
