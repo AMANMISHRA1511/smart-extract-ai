@@ -319,12 +319,17 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
         final p = parseMoney(match.group(3)!);
         final amount = parseMoney(match.group(4)!);
         if (q == null || q <= 0 || p == null || amount == null) continue;
+        final exactPrice = (q * p - amount).abs() <= .02;
+        final repairedScale = [10, 100].where((scale) =>
+            (q * p / scale - amount).abs() <= .02).firstOrNull;
+        if (!exactPrice && repairedScale == null) continue;
         final description = match.group(1)!.replaceAll('|', '').trim();
         if (description.isEmpty) continue;
         final candidate = {
           'description': description,
           'quantity': fmtQty(q),
-          'unit_price': formatMoney(p),
+          'unit_price': exactPrice ? formatMoney(p) : '',
+          if (!exactPrice) 'ocr_unit_price': match.group(3)!,
           'amount': formatMoney(amount),
         };
         final duplicate = rows.any((existing) =>
