@@ -937,12 +937,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           body: {'text': raw, 'language': language, 'allow_cloud': allowCloud},
         );
         final f = Map<String, dynamic>.from(r['fields']);
-        for (final e in f.entries) {
-          if (e.key != 'raw_text' && e.value != null)
-            result[e.key] = e.value is Map || e.value is List
-                ? jsonEncode(e.value)
-                : e.value.toString();
-        }
+        result
+          ..clear()
+          ..addAll(mergeExtractionFields(result, f));
         provider = r['provider']?.toString() ?? provider;
         retrieved = r['retrieved_templates'] ?? retrieved;
         learned = (r['learned_suggestions'] as List?)?.length ?? learned;
