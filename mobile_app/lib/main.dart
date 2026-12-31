@@ -193,11 +193,22 @@ class _WorkspaceState extends State<Workspace> {
   Future<void> choose() async {
     if (busy) return;
     try {
-      final s = await platform.pick();
+      setState(() {
+        busy = true;
+        status = 'Opening document…';
+      });
+      final s = await platform.document(language);
       if (s.isEmpty) return;
       final data = jsonDecode(s);
       if (data['error'] != null) {
         toast(data['error']);
+        return;
+      }
+      if (data['text'] != null) {
+        reset();
+        fileName = data['name'];
+        rawCtrl.text = data['text'];
+        await extractText();
         return;
       }
       setState(() {
@@ -213,7 +224,13 @@ class _WorkspaceState extends State<Workspace> {
       });
       checkpoint();
     } catch (e) {
-      toast('Image picker unavailable: $e');
+      toast('Could not read this document.');
+    } finally {
+      if (mounted)
+        setState(() {
+          busy = false;
+          if (status == 'Opening document…') status = '';
+        });
     }
   }
 
@@ -910,7 +927,7 @@ class _WorkspaceState extends State<Workspace> {
         ),
         const SizedBox(height: 6),
         const Text(
-          'JPG, PNG or WebP · up to 12 MB',
+          'PDF, DOCX, TXT, CSV or image · up to 12 MB',
           style: TextStyle(color: muted, fontSize: 13),
         ),
         const SizedBox(height: 18),
@@ -933,7 +950,7 @@ class _WorkspaceState extends State<Workspace> {
                     ),
                     const SizedBox(height: 14),
                     const Text(
-                      'Upload a document image',
+                      'Import an invoice',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         color: navy,
@@ -943,7 +960,7 @@ class _WorkspaceState extends State<Workspace> {
                     FilledButton.icon(
                       onPressed: busy ? null : choose,
                       icon: const Icon(Icons.upload_file),
-                      label: const Text('Choose image'),
+                      label: const Text('Choose file'),
                     ),
                     TextButton(
                       onPressed: busy ? null : sample,
@@ -1125,7 +1142,7 @@ class _WorkspaceState extends State<Workspace> {
                 ),
                 SizedBox(height: 5),
                 Text(
-                  'Upload an image or enter fields manually.',
+                  'Choose a file or enter fields manually.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: muted, fontSize: 12),
                 ),
@@ -1554,14 +1571,125 @@ class _WorkspaceState extends State<Workspace> {
     );
   }
 
+  void backup() {
+    final images = <String, String>{};
+    for (final k in stock.keys) {
+      final bytes = platform.read(photoKey(k));
+      if (bytes.isNotEmpty) images[k] = bytes;
+    }
+    final now = DateTime.now();
+    platform.download(
+      jsonEncode({
+        'format': 'smart-extract-v1',
+        'saved': now.toIso8601String(),
+        'records': records,
+        'photos': images,
+        'currency': currency,
+      }),
+      'SmartExtract-backup-${now.millisecondsSinceEpoch}.json',
+      'application/json',
+    );
+  }
+
+  Future<void> restore() async {
+    try {
+      final raw = await platform.backupInput();
+      if (raw.isEmpty) return;
+      final data = jsonDecode(raw);
+      if (data is! Map || data['format'] != 'smart-extract-v1')
+        throw const FormatException();
+      final ids = records.map((d) => d['id']).toSet();
+      final extra = <Map<String, dynamic>>[];
+      for (final d in data['records'] as List) {
+        if (d is! Map<String, dynamic> ||
+            d['id'] is! String ||
+            d['name'] is! String ||
+            d['fields'] is! Map ||
+            DateTime.tryParse(d['saved'].toString()) == null)
+          throw const FormatException();
+        if (value(d, 'entry') == 'sale' &&
+            (parseMoney(value(d, 'total')) == null || due(d) < 0))
+          throw const FormatException();
+        if (ids.add(d['id'])) extra.add(d);
+      }
+      final pics = <String, String>{};
+      for (final e in (data['photos'] as Map).entries) {
+        final key = photoKey(e.key);
+        if (platform.read(key).isNotEmpty) continue;
+        final bytes = base64Decode(e.value);
+        if (bytes.length > 100000 ||
+            bytes.length < 8 ||
+            bytes[0] != 137 ||
+            bytes[1] != 80)
+          throw const FormatException();
+        pics[key] = e.value;
+      }
+      if (!mounted) return;
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Restore backup?'),
+          content: Text(
+            'Add ${extra.length} records and ${pics.length} photos. Existing IDs and photos are kept. Only restore files you trust.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Restore'),
+            ),
+          ],
+        ),
+      );
+      if (yes != true) return;
+      final merged = [...records, ...extra]
+        ..sort((a, b) => b['saved'].compareTo(a['saved']));
+      if (!persist(merged)) return;
+      var missed = 0;
+      for (final e in pics.entries) {
+        if (!platform.save(e.key, e.value)) missed++;
+      }
+      photos.clear();
+      selectMoney(data['currency'] ?? currency);
+      toast(
+        missed == 0
+            ? 'Restored ${extra.length} records and ${pics.length} photos.'
+            : 'Records restored. Storage full for $missed photos.',
+      );
+    } catch (_) {
+      toast(
+        'Cannot restore. Choose a valid SmartExtract backup in the web app.',
+      );
+    }
+  }
+
   Widget library() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       heading(
         'Verified documents',
-        'Search, view and export the information you approved.',
+        'Backups contain unencrypted records and product photos. Keep them private.',
       ),
-      const SizedBox(height: 20),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: backup,
+            icon: const Icon(Icons.download),
+            label: const Text('Back up'),
+          ),
+          OutlinedButton.icon(
+            onPressed: restore,
+            icon: const Icon(Icons.restore),
+            label: const Text('Restore'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
       panel(
         Column(
           children: [
@@ -1608,7 +1736,9 @@ class _WorkspaceState extends State<Workspace> {
                     subtitle: Text(
                       '${value(d, 'invoice_number')} · ${value(d, 'document_type').replaceAll('_', ' ')}',
                     ),
-                    onTap: () => detail(d),
+                    onTap: () => value(d, 'entry') == 'sale'
+                        ? calculation(d)
+                        : detail(d),
                     trailing: PopupMenuButton<String>(
                       onSelected: (v) {
                         if (v == 'Delete') {
@@ -1853,7 +1983,7 @@ class _WorkspaceState extends State<Workspace> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${bills.length} invoices  ·  ${moneyLabel(sum)}',
+                '${bills.length} ${bills.length == 1 ? 'invoice' : 'invoices'}  ·  ${moneyLabel(sum)}',
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 18,
@@ -2300,67 +2430,410 @@ class _WorkspaceState extends State<Workspace> {
       ),
     ),
   );
+  Future<void> calculation(Map<String, dynamic> d) async {
+    final f = Map<String, dynamic>.from(d['fields']);
+    final rows = parseItems(f['items']);
+    final code = value(d, 'currency');
+    String display(int n) => '$code ${cash(n)}';
+    final paid = cents(f['paid']);
+    final original = cents(f['total']);
+    final tax = parseMoney(value(d, 'tax')) != null
+        ? cents(f['tax'])
+        : ['cgst', 'sgst', 'igst'].fold<int>(0, (a, k) => a + cents(f[k]));
+    final discount = cents(f['discount']);
+    final editable = TextEditingController(text: cash(original));
+    String mode = 'printed';
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, refresh) {
+            final complete =
+                rows.isNotEmpty &&
+                rows.every(
+                  (r) =>
+                      parseMoney(r['unit_price'] ?? '') != null &&
+                      parseMoney(r['quantity'] ?? '') != null,
+                );
+            final sub = complete
+                ? rows.fold<int>(
+                    0,
+                    (a, r) =>
+                        a +
+                        (parseMoney(r['quantity']!)! * cents(r['unit_price']))
+                            .round(),
+                  )
+                : cents(f['subtotal']);
+            final base = sub - discount;
+            final amount = mode == 'printed'
+                ? cents(editable.text)
+                : base + (mode == 'add' ? tax : 0);
+            final valid =
+                amount >= paid &&
+                amount >= 0 &&
+                (mode != 'printed' || parseMoney(editable.text) != null);
+            Widget line(String label, int n, {bool strong = false}) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              child: Row(
+                children: [
+                  Expanded(child: Text(label)),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        display(n),
+                        style: TextStyle(
+                          fontSize: strong ? 18 : 15,
+                          fontWeight: strong
+                              ? FontWeight.w800
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+            return Scaffold(
+              backgroundColor: bg,
+              appBar: AppBar(
+                title: const Text('Invoice calculation'),
+                actions: [
+                  IconButton(
+                    tooltip: 'Export saved PDF',
+                    icon: const Icon(Icons.picture_as_pdf_outlined),
+                    onPressed: () => export(d, 'PDF'),
+                  ),
+                ],
+              ),
+              body: SafeArea(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 660),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            value(d, 'customer_name'),
+                            style: const TextStyle(
+                              fontSize: 23,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            [
+                              value(d, 'invoice_number'),
+                              value(d, 'invoice_date'),
+                            ].where((x) => x.isNotEmpty).join('  ·  '),
+                            style: const TextStyle(color: muted),
+                          ),
+                          const SizedBox(height: 16),
+                          Container(
+                            padding: const EdgeInsets.all(20),
+                            decoration: BoxDecoration(
+                              color: navy,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Balance due',
+                                  style: TextStyle(color: Colors.white70),
+                                ),
+                                FittedBox(
+                                  child: Text(
+                                    valid
+                                        ? display(amount - paid)
+                                        : 'Check total',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 32,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(5),
+                                  child: LinearProgressIndicator(
+                                    value: amount > 0
+                                        ? (paid / amount).clamp(0.0, 1.0)
+                                        : 0,
+                                    minHeight: 7,
+                                    color: const Color(0xff92e0af),
+                                    backgroundColor: Colors.white24,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  'Received ${display(paid)}  of  ${display(amount)}',
+                                  style: const TextStyle(color: Colors.white),
+                                ),
+                              ],
+                            ),
+                          ),
+                          titleLine('Items'),
+                          panel(
+                            Column(
+                              children: [
+                                for (final r in rows) ...[
+                                  Row(
+                                    children: [
+                                      thumb(r['description'] ?? ''),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              r['description'] ?? '',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${r["quantity"]} × ${r["unit_price"]}',
+                                              style: const TextStyle(
+                                                color: muted,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Text(
+                                        complete
+                                            ? cash(
+                                                (parseMoney(r['quantity']!)! *
+                                                        cents(r['unit_price']))
+                                                    .round(),
+                                              )
+                                            : 'Check',
+                                      ),
+                                    ],
+                                  ),
+                                  const Divider(height: 24),
+                                ],
+                                if (!complete && rows.isNotEmpty)
+                                  const Text('Some item amounts need review.'),
+                                line('Subtotal', sub),
+                                if (discount != 0) line('Discount', -discount),
+                                line('Tax shown', tax),
+                                line('Saved total', original, strong: true),
+                                if ((complete || sub > 0) &&
+                                    base + tax != original)
+                                  Text(
+                                    'Adding tax gives ${display(base + tax)}. Check whether the prices include tax.',
+                                    style: const TextStyle(color: teal),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          titleLine('Confirm the amount'),
+                          panel(
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                DropdownButtonFormField<String>(
+                                  initialValue: mode,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Use for this sale',
+                                  ),
+                                  items: [
+                                    const DropdownMenuItem(
+                                      value: 'printed',
+                                      child: Text('Invoice total'),
+                                    ),
+                                    if (complete || sub > 0) ...[
+                                      const DropdownMenuItem(
+                                        value: 'included',
+                                        child: Text('Items • tax included'),
+                                      ),
+                                      const DropdownMenuItem(
+                                        value: 'add',
+                                        child: Text('Items + tax'),
+                                      ),
+                                    ],
+                                  ],
+                                  onChanged: (v) => refresh(() => mode = v!),
+                                ),
+                                if (mode == 'printed') ...[
+                                  const SizedBox(height: 14),
+                                  TextField(
+                                    controller: editable,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                    decoration: InputDecoration(
+                                      labelText: 'Invoice total ($code)',
+                                    ),
+                                    onChanged: (_) => refresh(() {}),
+                                  ),
+                                ],
+                                line('Invoice total', amount),
+                                line('Received', -paid),
+                                const Divider(),
+                                line(
+                                  'Balance due',
+                                  amount - paid,
+                                  strong: true,
+                                ),
+                                if (!valid)
+                                  const Text(
+                                    'Enter a total at least equal to the amount received.',
+                                  ),
+                                FilledButton(
+                                  onPressed: !valid || amount == original
+                                      ? null
+                                      : () {
+                                          final next = {
+                                            ...f,
+                                            'total': cash(amount),
+                                            'previous_total': cash(original),
+                                            'total_basis': mode,
+                                          };
+                                          final updated = {
+                                            ...d,
+                                            'fields': structuredFields(
+                                              next,
+                                              acknowledged: true,
+                                            ),
+                                          };
+                                          if (persist([
+                                            for (final x in records)
+                                              if (x['id'] == d['id'])
+                                                updated
+                                              else
+                                                x,
+                                          ])) {
+                                            Navigator.pop(ctx);
+                                            toast(
+                                              'Invoice and balance updated.',
+                                            );
+                                          }
+                                        },
+                                  child: const Text('Save corrected total'),
+                                ),
+                                TextButton(
+                                  onPressed: () => detail(d),
+                                  child: const Text(
+                                    'View saved details & exports',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Widget saleTile(Map<String, dynamic> d) {
-    final balance = due(d), received = cents(value(d, 'paid'));
-    final state = balance == 0
+    final left = due(d), paid = cents(value(d, 'paid'));
+    final state = left == 0
         ? 'Paid'
-        : received == 0
+        : paid == 0
         ? 'Unpaid'
         : 'Part-paid';
     return Card(
       color: Colors.white,
       elevation: 0,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    value(d, 'customer_name'),
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+      margin: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => calculation(d),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      value(d, 'customer_name'),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 17,
+                      ),
+                    ),
                   ),
-                ),
-                Text(
-                  state,
-                  style: TextStyle(
-                    color: balance == 0
-                        ? const Color(0xff137348)
-                        : const Color(0xffb43723),
-                    fontWeight: FontWeight.bold,
+                  Text(
+                    state,
+                    style: TextStyle(
+                      color: left == 0 ? const Color(0xff117747) : teal,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            Text(
-              value(d, 'invoice_number'),
-              style: const TextStyle(color: muted, fontSize: 12),
-            ),
-            const SizedBox(height: 12),
-            Text('Total  ${moneyLabel(received + balance)}'),
-            Wrap(
-              spacing: 18,
-              children: [
-                Text('Paid  ${moneyLabel(received)}'),
-                Text('Due  ${moneyLabel(balance)}'),
-              ],
-            ),
-            Wrap(
-              children: [
-                TextButton(
-                  onPressed: () => detail(d),
-                  child: const Text('Details'),
-                ),
-                if (balance > 0)
+                ],
+              ),
+              Text(
+                value(d, 'invoice_number'),
+                style: const TextStyle(color: muted),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  for (final e in {
+                    'Total': paid + left,
+                    'Received': paid,
+                    'Due': left,
+                  }.entries)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              e.key,
+                              style: const TextStyle(
+                                color: muted,
+                                fontSize: 12,
+                              ),
+                            ),
+                            FittedBox(
+                              child: Text(
+                                moneyLabel(e.value),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const Divider(height: 24),
+              Wrap(
+                children: [
                   TextButton(
-                    onPressed: () => adjustment(d),
-                    child: const Text('Record payment'),
+                    onPressed: () => calculation(d),
+                    child: const Text('Calculation'),
                   ),
-              ],
-            ),
-          ],
+                  if (left > 0)
+                    TextButton(
+                      onPressed: () => adjustment(d),
+                      child: const Text('Record payment'),
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2556,7 +3029,8 @@ class _WorkspaceState extends State<Workspace> {
           in records.where((d) => value(d, 'stock_change').isNotEmpty).take(20))
         if (value(d, 'stock_change').isNotEmpty)
           ListTile(
-            onTap: () => detail(d),
+            onTap: () =>
+                value(d, 'entry') == 'sale' ? calculation(d) : detail(d),
             title: Text(d['name']),
             subtitle: Text(d['saved'].toString().split('T').first),
             trailing: Text(

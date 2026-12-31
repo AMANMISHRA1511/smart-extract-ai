@@ -34,3 +34,10 @@ external void cancelScan();
 @JS('smartProgress')
 external JSString _progress();
 String scanProgress() => _progress().toDart;
+@JS('pickDocument')
+external JSPromise<JSString> _doc(JSString lang);
+Future<String> document(String lang) async =>
+    (await _doc(lang.toJS).toDart).toDart;
+@JS('backupInput')
+external JSPromise<JSString> _backupInput();
+Future<String> backupInput() async => (await _backupInput().toDart).toDart;

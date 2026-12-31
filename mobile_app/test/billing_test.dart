@@ -142,6 +142,16 @@ Total $30.00""";
     await t.pumpAndSettle();
     expect(find.text('USD 30.00'), findsWidgets);
     expect(find.text('USD 20.00'), findsWidgets);
+    await t.ensureVisible(find.text('Calculation'));
+    await t.tap(find.text('Calculation'));
+    await t.pumpAndSettle();
+    expect(find.text('Invoice calculation'), findsOneWidget);
+    expect(find.text('Balance due'), findsWidgets);
+    await t.enterText(find.byType(TextField).last, '29.65');
+    await t.pumpAndSettle();
+    expect(find.text('USD 19.65'), findsWidgets);
+    await t.pageBack();
+    await t.pumpAndSettle();
     final old = <String, dynamic>{
       'id': 'old',
       'name': 'Scan',
