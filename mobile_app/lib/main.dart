@@ -34,6 +34,20 @@ class ApiRequestFailure implements Exception {
   final String detail;
 }
 
+String googleSignInFailure(Object error) {
+  final details = error.toString();
+  final normalized = details.toLowerCase();
+  if (normalized.contains('account reauth failed') ||
+      normalized.contains('google_signinexceptioncode.canceled') ||
+      normalized.contains('apiexception: 10')) {
+    return 'Google sign-in was cancelled or this APK does not match the Android OAuth client. If you did not cancel, check package com.smartextract.smart_extract_ai and the SHA-1 for this exact APK in Google Cloud.';
+  }
+  if (normalized.contains('network')) {
+    return 'Google sign-in needs an internet connection. Check your connection and try again.';
+  }
+  return 'Google sign-in could not finish. Try again; if it repeats, check this APK’s Android OAuth package and SHA-1 configuration.';
+}
+
 String cloudFailureMessage(Object error) {
   if (error is ApiRequestFailure) {
     if (error.statusCode == 401) {
@@ -503,7 +517,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       });
       if (!nativeNeedsProfile) toast('Signed in as $nativeEmail.');
     } catch (e) {
-      setState(() => nativeError = e.toString().replaceFirst('Bad state: ', ''));
+      setState(() => nativeError = googleSignInFailure(e));
     } finally {
       if (mounted) setState(() => nativeBusy = false);
     }
