@@ -2,6 +2,16 @@ package com.smartextract.smart_extract_ai
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import androidx.core.content.FileProvider
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.File
+import java.io.FileOutputStream
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -44,6 +54,7 @@ class MainActivity : FlutterFragmentActivity() {
                         intent.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json","text/plain"))
                         startActivityForResult(intent, 102)
                     }
+                    "installUpdate" -> installUpdate(call.argument<String>("url") ?: "", result)
                     "ocr" -> recognize(call.argument<String>("data")!!,call.argument<String>("language") ?: "eng",call.argument<String>("preferred") ?: "",result)
                     "translate" -> translate(call.argument<String>("text") ?: "",call.argument<String>("language") ?: "en",result)
                     "download" -> export(call.argument<String>("name") ?: "document.json",call.argument<String>("type") ?: "application/json", (call.argument<String>("data") ?: "").toByteArray(Charsets.UTF_8),result)
@@ -53,6 +64,69 @@ class MainActivity : FlutterFragmentActivity() {
             } catch(e:Exception){result.error("NATIVE_ERROR",e.message,null)}
         }
     }
+    private fun installUpdate(url:String,result:MethodChannel.Result) {
+        val uri=try{Uri.parse(url)}catch(_:Exception){null}
+        if(uri==null || uri.scheme!="https" || uri.host!="github.com"){
+            result.error("UPDATE_URL","Only a SmartExtract GitHub release can be installed.",null);return
+        }
+        if(Build.VERSION.SDK_INT>=26 && !packageManager.canRequestPackageInstalls()){
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName")))
+            result.error("INSTALL_PERMISSION","Allow SmartExtract to install updates in Android settings, then tap Update now again.",null);return
+        }
+        Thread {
+            try {
+                val connection=(URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout=15000
+                    readTimeout=60000
+                    instanceFollowRedirects=true
+                }
+                connection.connect()
+                if(connection.responseCode !in 200..299) throw IllegalStateException("GitHub update download failed (\${connection.responseCode}).")
+                val dir=File(cacheDir,"updates").apply{mkdirs()}
+                val apk=File(dir,"smartextract-update.apk")
+                connection.inputStream.use { input ->
+                    FileOutputStream(apk).use { output ->
+                        val buffer=ByteArray(65536)
+                        var total=0L
+                        while(true){
+                            val n=input.read(buffer)
+                            if(n<0)break
+                            total+=n
+                            if(total>300L*1024*1024)throw IllegalArgumentException("Update APK is too large.")
+                            output.write(buffer,0,n)
+                        }
+                        output.fd.sync()
+                    }
+                }
+                connection.disconnect()
+                val archive=packageManager.getPackageArchiveInfo(apk.absolutePath,PackageManager.GET_SIGNING_CERTIFICATES)
+                    ?: throw IllegalStateException("Downloaded file is not a valid Android APK.")
+                if(archive.packageName!=packageName)throw IllegalStateException("This update is for a different app.")
+                val installed=packageManager.getPackageInfo(packageName,PackageManager.GET_SIGNING_CERTIFICATES)
+                fun fingerprints(info:PackageInfo):Set<String> =
+                    if(Build.VERSION.SDK_INT>=28) info.signingInfo?.apkContentsSigners?.map{Base64.encodeToString(it.toByteArray(),Base64.NO_WRAP)}?.toSet() ?: emptySet()
+                    else info.signatures?.map{Base64.encodeToString(it.toByteArray(),Base64.NO_WRAP)}?.toSet() ?: emptySet()
+                if(fingerprints(archive).isEmpty() || fingerprints(archive)!=fingerprints(installed))
+                    throw IllegalStateException("Update signing key does not match this installation. Update was stopped to protect your data.")
+                runOnUiThread {
+                    try {
+                        val fileUri=FileProvider.getUriForFile(this,"\${packageName}.fileprovider",apk)
+                        val install=Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(fileUri,"application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(install)
+                        result.success("installer_opened")
+                    } catch(e:Exception) {
+                        result.error("UPDATE_INSTALL",e.message,null)
+                    }
+                }
+            } catch(e:Exception) {
+                runOnUiThread { result.error("UPDATE_FAILED",e.message,null) }
+            }
+        }.start()
+    }
+
     private fun export(name:String,type:String,bytes:ByteArray,result:MethodChannel.Result) {
         if(pending!=null){result.error("BUSY","Another file operation is active",null);return}
         pending=result;pendingExport=bytes
