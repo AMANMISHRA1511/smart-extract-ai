@@ -5,11 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_extract_ai/main.dart';
 
 void main() {
-  setUpAll(() {
+  setUp(() {
     // Widget tests exercise the vendor workspace, not native Android OAuth.
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
   });
-  tearDownAll(() {
+  tearDown(() {
     debugDefaultTargetPlatformOverride = null;
   });
   testWidgets('Ledger separates same-name customers and filters balances', (
