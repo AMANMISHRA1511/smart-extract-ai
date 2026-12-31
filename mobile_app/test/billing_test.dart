@@ -1,17 +1,9 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_extract_ai/main.dart';
 
 void main() {
-  setUp(() {
-    // Widget tests exercise the vendor workspace, not native Android OAuth.
-    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-  });
-  tearDown(() {
-    debugDefaultTargetPlatformOverride = null;
-  });
   testWidgets('Ledger separates same-name customers and filters balances', (
     t,
   ) async {
