@@ -57,6 +57,61 @@ List<Map<String, String>> parseItems(dynamic raw) {
   }
 }
 
+// Restore lost decimal points only when the whole table has one exact solution.
+bool reconcileScan(
+  List<Map<String, String>> lines,
+  Map<String, String> fields,
+  bool integerTotal,
+) {
+  final printed = parseMoney(fields['total'] ?? '');
+  if (printed == null || printed <= 0 || lines.isEmpty) return false;
+  final target = (printed * 100).round();
+  final uncertain = lines
+      .where((l) => l.containsKey('ocr_unit_price'))
+      .toList();
+  if (uncertain.length > 6 || (uncertain.isEmpty && !integerTotal))
+    return false;
+  int cents(String k) => ((parseMoney(fields[k] ?? '') ?? 0) * 100).round();
+  final tax = cents('tax') != 0
+      ? cents('tax')
+      : cents('cgst') + cents('sgst') + cents('igst');
+  final discount = cents('discount');
+  int extension(Map<String, String> l, int rate) =>
+      (double.parse(l['quantity']!) * rate).round();
+  var base = 0;
+  for (final l in lines) {
+    if (!l.containsKey('ocr_unit_price'))
+      base += extension(l, ((parseMoney(l['unit_price']!) ?? 0) * 100).round());
+  }
+  final solutions = <List<int>>[];
+  void solve(List<int> rates, int sum) {
+    if (solutions.length > 1) return;
+    if (rates.length < uncertain.length) {
+      final line = uncertain[rates.length];
+      final digits = parseMoney(line['ocr_unit_price']!)!.round();
+      for (final rate in [digits, digits * 10]) {
+        solve([...rates, rate], sum + extension(line, rate));
+      }
+      return;
+    }
+    for (final divisor in integerTotal ? [1, 10, 100] : [1]) {
+      if (target % divisor != 0) continue;
+      final total = target ~/ divisor;
+      if (total == sum - discount || total == sum + tax - discount)
+        solutions.add([...rates, total]);
+    }
+  }
+
+  solve([], base);
+  if (solutions.length != 1) return false;
+  final result = solutions.single;
+  for (var i = 0; i < uncertain.length; i++) {
+    uncertain[i]['unit_price'] = formatMoney(result[i] / 100);
+  }
+  fields['total'] = formatMoney(result.last / 100);
+  return uncertain.isNotEmpty || target != result.last;
+}
+
 void extractInvoiceDetails(String text, Map<String, String> f) {
   String? first(String p) => RegExp(
     p,
@@ -118,6 +173,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     'total':
         r'grand\s*total|invoice\s*total|total\s*amount|amount\s*(?:payable|due)|balance\s*due|total|कुल\s*राशि|एकूण\s*रक्कम',
   };
+  var integerTotal = false;
   for (final e in labels.entries) {
     final matches = RegExp(
       r'^\s*(?:' +
@@ -128,7 +184,11 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
       caseSensitive: false,
       multiLine: true,
     ).allMatches(text).toList();
-    if (matches.isNotEmpty) f[e.key] = matches.last.group(1)!;
+    if (matches.isNotEmpty) {
+      f[e.key] = matches.last.group(1)!;
+      if (e.key == 'total')
+        integerTotal = RegExp(r'^[^0-9]*[0-9]{4,}$').hasMatch(f[e.key]!);
+    }
   }
   if ((f['tax'] ?? '').isEmpty) {
     final t = first(
@@ -156,7 +216,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     }
   }
   final header = RegExp(
-    r'(?:description|item|product|particulars)\b.*(?:qty|quantity|unit\s*price|rate|price|amount|total)',
+    r'(?:descri?ption|item|product|particulars)\b.*(?:qty|quantity|unit\s*price|rate|price|amount|total)',
     caseSensitive: false,
   );
   final row = RegExp(
@@ -174,7 +234,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     caseSensitive: false,
   );
   var table = false, detected = false, incomplete = false;
-  final rows = <String, (int, Map<String, String>)>{};
+  final rows = <Map<String, String>>[];
   for (final line in text.split('\n')) {
     if (header.hasMatch(line)) {
       table = true;
@@ -225,22 +285,14 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
       if (suspect) 'ocr_unit_price': m.group(3)!,
       'amount': a == null ? '' : formatMoney(a),
     };
-    final score = a != null && (q * p - a).abs() <= .01
-        ? 2
-        : a != null
-        ? 1
-        : 0;
-    final key = description.toLowerCase().replaceAll(
-      RegExp(r'[^\w\u0900-\u097f]'),
-      '',
-    );
-    if (!rows.containsKey(key) || score > rows[key]!.$1)
-      rows[key] = (score, item);
+    rows.add(item);
   }
-  if (rows.isNotEmpty) {
-    f['items'] = jsonEncode(rows.values.map((r) => r.$2).toList());
-  }
-  if (detected && (incomplete || rows.isEmpty))
+  final repaired = reconcileScan(rows, f, integerTotal);
+  if (rows.isNotEmpty) f['items'] = jsonEncode(rows);
+  if (repaired) {
+    f['ocr_review_note'] =
+        'Decimal points restored using item quantities and the invoice total. Verify prices and total before saving.';
+  } else if (detected && (incomplete || rows.isEmpty))
     f['ocr_review_note'] =
         'Some line-item cells could not be read reliably. Review or enter them manually.';
   if (['invoice', 'gst_invoice', 'receipt'].contains(f['document_type'])) {

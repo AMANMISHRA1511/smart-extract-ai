@@ -9,6 +9,45 @@ let current, progress='', idle, cached, language;
 window.smartProgress=()=>progress;
 function release(){ clearTimeout(idle); if(cached)cached.terminate();cached=null; }
 window.smartCancel=()=>{if(current){current.abort();current=null;}release();progress='';};
+// Use a second rendering only if the normal table lost price decimals.
+// Never infer a price from the balance left on the invoice.
+function verifyPrices(table, alternate=''){
+ const lines=table.split('\n');
+ const money=/^\s*(?:grand\s+)?total\s*:?\s*[$₹€£]?([\d,]+(?:\.\d{1,2})?)\s*$/im.exec(table);
+ if(!money)return table;
+ const total=money[1].replaceAll(',','');
+ const targets=new Set([Math.round(Number(total)*100)]);
+ if(!total.includes('.')){targets.add(Number(total)*10);targets.add(Number(total));}
+ const parse=text=>text.split('\n').map((line,i)=>{
+   const m=/^(.+?\s)(\d+)\s+([$₹£€])(\d+(?:\.\d{1,2})?)\s+(\S+)\s*$/.exec(line);
+   return m&&{i,name:m[1].trim().toLowerCase(),qty:m[2],symbol:m[3],price:m[4]};
+ }).filter(Boolean);
+ const rows=parse(table);
+ if(rows.length<2||rows.length>30||!rows.some(r=>/^\d{4,}$/.test(r.price)))return table;
+ const alt=parse(alternate);
+ const choices=rows.map((r,i)=>{
+   const options=[r.price];
+   const a=alt[i];
+   if(alt.length===rows.length&&a.name===r.name&&a.qty===r.qty&&a.symbol===r.symbol&&a.price.includes('.'))options.push(a.price);
+   return [...new Set(options.map(v=>/^\d{4,}$/.test(v)?Number(v):Math.round(Number(v)*100)))];
+ });
+ if(choices.filter(c=>c.length>1).length>8)return table;
+ const matches=[];
+ function visit(prices,sum){
+   const i=prices.length;
+   if(i===rows.length){if(targets.has(sum))matches.push(prices);return;}
+   for(const p of choices[i])visit([...prices,p],sum+p*Number(rows[i].qty));
+ }
+ visit([],0);
+ if(matches.length!==1)return alternate?table:null;
+ rows.forEach((r,i)=>{
+   if(matches[0][i]!==choices[i][0]){
+     lines[r.i]=lines[r.i].replace(r.symbol+r.price,()=>r.symbol+(matches[0][i]/100).toFixed(2));
+   }
+ });
+ return lines.join('\n');
+}
+
 window.smartOcr=async function(data,lang,preferred){
  if(current)window.smartCancel();
  const controller=new AbortController();current=controller;
@@ -32,13 +71,13 @@ window.smartOcr=async function(data,lang,preferred){
    cached=worker;language=lang;
    await cached.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'0'});
   }
-  const read=async(lo,hi,width)=>{
+  const read=async(lo,hi,width,filter=true)=>{
    signal.throwIfAborted();
    const canvas=document.createElement('canvas');
    const h=Math.floor(image.height*hi)-Math.floor(image.height*lo);
    const scale=Math.min(3,width/image.width,Math.sqrt(4200000/(image.width*h)));
    canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(h*scale));
-   const ctx=canvas.getContext('2d');ctx.imageSmoothingQuality='high';ctx.filter='grayscale(1) contrast(115%)';
+   const ctx=canvas.getContext('2d');ctx.imageSmoothingQuality='high';if(filter)ctx.filter='grayscale(1) contrast(115%)';
    ctx.drawImage(image,0,Math.floor(image.height*lo),image.width,h,0,0,canvas.width,canvas.height);
    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
    canvas.width=canvas.height=1;signal.throwIfAborted();
@@ -52,9 +91,15 @@ window.smartOcr=async function(data,lang,preferred){
    partial=result(first,'original');
    progress='Checking invoice table…';
    const band=await read(.18,.60,2700);
-   if(/(?:description|item|product|particulars).*?(?:qty|quantity|unit price|rate|price|amount|total)|\d+\s+[$₹€£]\d|(?:tax|total)\s*[$₹€£]/i.test(band)){
-    const header=/^(?:description|item|product|particulars).*?(?:qty|quantity|unit price|rate|price|amount|total)/im;
-    const extra=header.test(band)?band.slice(band.search(header)):'Description Qty Unit Price Total\n'+band;
+   if(/(?:descri?ption|item|product|particulars).*?(?:qty|quantity|unit price|rate|price|amount|total)|\d+\s+[$₹€£]\d|(?:tax|total)\s*[$₹€£]/i.test(band)){
+    const header=/^(?:descri?ption|item|product|particulars).*?(?:qty|quantity|unit price|rate|price|amount|total)/im;
+    let extra=header.test(band)?band.slice(band.search(header)):'Description Qty Unit Price Total\n'+band;
+    if(verifyPrices(extra)===null){
+     const compose=t=>first.split(header)[0]+'\n'+t+'\n'+first.split(/^(?:payment terms|notes|address)\b/im).slice(1).join('\n');
+     partial=result(compose(extra),'original+table');
+     progress='Verifying unit prices…';
+     extra=verifyPrices(extra,await read(.18,.60,2450,false))||extra;
+    }
     if(!rows.length||extra.split('\n').filter(l=>/\s\d+\s+[$₹€£]?\d/.test(l)).length>=rows.length)
      return result(first.split(header)[0]+'\n'+extra+'\n'+first.split(/^(?:payment terms|notes|address)\b/im).slice(1).join('\n'),'original+table');
    }

@@ -1510,7 +1510,7 @@ class _WorkspaceState extends State<Workspace> {
               style: const TextStyle(fontWeight: FontWeight.bold, color: navy),
             ),
             Text(
-              "${item['quantity']} × ${item['unit_price']} = ${item['calculated_amount'] ?? '—'}",
+              "${item['quantity']} × ${(item['unit_price'] ?? '').isEmpty ? '?' : item['unit_price']} = ${item['calculated_amount'] ?? '—'}",
               style: const TextStyle(fontSize: 16, color: navy),
             ),
           ],
@@ -1543,7 +1543,13 @@ class _WorkspaceState extends State<Workspace> {
             amountRow('Discount', 'discount'),
           const Divider(),
           amountRow('Printed invoice total', 'total', bold: true),
-          amountRow('Calculated total', 'calculated_grand_total', bold: true),
+          amountRow(
+            (fields['tax'] ?? '').isEmpty
+                ? 'Calculated total'
+                : 'If tax is extra',
+            'calculated_grand_total',
+            bold: true,
+          ),
           if (fields.containsKey('total_difference'))
             amountRow('Difference (calculated − printed)', 'total_difference'),
           if ((fields['ocr_review_note'] ?? '').isNotEmpty)
@@ -3104,14 +3110,16 @@ class _WorkspaceState extends State<Workspace> {
                     children: [
                       Expanded(
                         child: Text(
-                          fields['calculated_grand_total'] != null
-                              ? 'Calculated total'
-                              : 'Item subtotal',
+                          fields['calculated_subtotal'] != null
+                              ? 'Item subtotal'
+                              : 'Check item prices',
                           style: const TextStyle(color: Colors.white),
                         ),
                       ),
                       Text(
-                        "${fields['currency'] ?? ''} ${fields['calculated_grand_total'] ?? fields['calculated_subtotal'] ?? fields['subtotal'] ?? ''}",
+                        fields['calculated_subtotal'] == null
+                            ? '—'
+                            : "${fields['currency'] ?? ''} ${fields['calculated_subtotal']}",
                         style: const TextStyle(
                           fontSize: 18,
                           color: Colors.white,

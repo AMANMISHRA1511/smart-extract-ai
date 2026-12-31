@@ -3,6 +3,30 @@ import 'package:smart_extract_ai/engine.dart';
 import 'package:smart_extract_ai/invoice.dart';
 
 void main() {
+  test('lost decimals require one exact invoice reconciliation', () {
+    final f = rules(r"""Invoice
+Description Qty Unit Price Total
+Books 30 $3706 unreadable
+Pads 23 $3395 $760.65
+Cards 13 $52.45 $681.85
+Tax $257.45
+Total $25745""", 'eng');
+    expect(parseItems(f['items']).map((r) => r['calculated_amount']), [
+      '1111.80',
+      '780.85',
+      '681.85',
+    ]);
+    expect(f['total'], '2574.50');
+    expect(f['calculated_subtotal'], '2574.50');
+    expect(f['calculated_grand_total'], '2831.95');
+    expect(f['ocr_review_note'], contains('Decimal'));
+    final g = rules(r"""Invoice
+Description Qty Unit Price Total
+Pads 23 $3395 unreadable
+Total $12345""", 'eng');
+    expect(g['calculated_subtotal'], isNull);
+    expect(validate(g, acknowledge: true), isNotEmpty);
+  });
   test('damaged heading and incomplete invoice cannot silently pass', () {
     final f = rules(r'''Example Ltd
 Date 01/01/2026
