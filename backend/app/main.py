@@ -19,13 +19,13 @@ origins=[s.strip() for s in os.getenv("CORS_ORIGINS","").split(",") if s.strip()
 if origins:app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=["GET","POST","PATCH","DELETE"],allow_headers=["Authorization","Content-Type"])
 
 async def owner(authorization: str|None=Header(default=None)):
-    if storage.configured():
+    if storage.auth_configured():
         if not authorization or not authorization.startswith("Bearer "):raise HTTPException(401,"Sign in required")
         async with httpx.AsyncClient(timeout=12) as c:
-            r=await c.get(os.environ["SUPABASE_URL"].rstrip("/")+"/auth/v1/user",headers={"apikey":os.getenv("SUPABASE_ANON_KEY") or os.environ["SUPABASE_SERVICE_ROLE_KEY"],"Authorization":authorization})
+            r=await c.get(os.environ["SUPABASE_URL"].rstrip("/")+"/auth/v1/user",headers={"apikey":os.environ["SUPABASE_ANON_KEY"],"Authorization":authorization})
         if r.status_code!=200:raise HTTPException(401,"Invalid session")
         return r.json()["id"]
-    if os.getenv("APP_ENV","development")=="production":raise HTTPException(503,"Cloud database is not configured")
+    if os.getenv("APP_ENV","development")=="production":raise HTTPException(503,"Supabase authentication is not configured")
     return "local-development"
 
 @app.get("/api/v1/health")
