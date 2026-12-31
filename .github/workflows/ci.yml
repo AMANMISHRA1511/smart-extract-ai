@@ -39,21 +39,21 @@ jobs:
           flutter-version: '3.50.4'
           channel: stable
       - run: cd mobile_app && flutter pub get
-      - name: Report GitHub debug signing fingerprint
-        working-directory: mobile_app/android
-        shell: bash
-        run: |
-          ./gradlew signingReport | tee "$RUNNER_TEMP/signing-report.txt"
-          sha1="$(awk '/Variant: debug/ {debug=1; next} debug && /SHA1:/ {print $2; exit}' "$RUNNER_TEMP/signing-report.txt")"
-          test -n "$sha1"
-          printf '%s\n' "$sha1" | tee "$GITHUB_WORKSPACE/github-debug-sha1.txt"
-          echo "GitHub-built APK debug SHA-1: $sha1"
       - name: Build Android debug APK
         run: >-
           cd mobile_app &&
           flutter build apk --debug
           --dart-define=API_BASE_URL=https://smart-extract-ai-fr8l.onrender.com
           --dart-define=GOOGLE_SERVER_CLIENT_ID=1052189775765-be2pvkr4eeajmballu9m8llropp4gjq6.apps.googleusercontent.com
+      - name: Report GitHub debug signing fingerprint
+        working-directory: mobile_app/android
+        shell: bash
+        run: |
+          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey > "$RUNNER_TEMP/signing-report.txt"
+          sha1="$(awk '/SHA1:/ {print $2; exit}' "$RUNNER_TEMP/signing-report.txt")"
+          test -n "$sha1"
+          printf '%s\n' "$sha1" | tee "$GITHUB_WORKSPACE/github-debug-sha1.txt"
+          echo "GitHub-built APK debug SHA-1: $sha1"
       - uses: actions/upload-artifact@v4
         with:
           name: SmartExtract-Android-debug
