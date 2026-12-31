@@ -112,6 +112,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   String updateUrl = '';
   final lockPinController = TextEditingController();
   String nativeUserId = '', nativeEmail = '', nativeGoogleName = '', nativeError = '';
+  String googleIdToken = '';
   final nativeName = TextEditingController();
   final nativeShop = TextEditingController();
   final nativePhone = TextEditingController();
@@ -285,7 +286,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       // account. Local billing remains available if Google cannot refresh it.
       final account = await nativeAuth.restoreGoogleSession();
       if (account != null && account['id'] == id && mounted) {
-        setState(() => token = account['id_token'] ?? '');
+        googleIdToken = account['id_token'] ?? '';
+        await _exchangeGoogleToken();
       }
     } catch (_) {
       // A malformed/missing local profile should fall back to normal sign-in.
@@ -508,7 +510,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       nativeUserId = account['id']!;
       nativeEmail = account['email']!;
       nativeGoogleName = account['name']!;
-      token = account['id_token']!;
+      googleIdToken = account['id_token']!;
+      await _exchangeGoogleToken();
       nativeName.text = (saved['name'] ?? nativeGoogleName).toString();
       nativeShop.text = (saved['shop'] ?? '').toString();
       nativePhone.text = (saved['phone'] ?? '').toString();
@@ -575,7 +578,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     try { await nativeAuth.signOutGoogle(); } catch (_) {}
     try { await _lockStorage.write(key: _signedOutKey, value: 'true'); } catch (_) {}
     if (mounted) {
-      setState(() { nativeSignedIn = false; nativeNeedsProfile = false; nativeUserId = ''; token = ''; });
+      setState(() { nativeSignedIn = false; nativeNeedsProfile = false; nativeUserId = ''; token = ''; googleIdToken = ''; });
       toast('You are logged out. Your local billing data is still on this device.');
     }
   }
@@ -756,21 +759,67 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     checkpoint();
   }
 
+  Future<void> _exchangeGoogleToken() async {
+    if (!connected || googleIdToken.isEmpty) {
+      token = '';
+      return;
+    }
+    try {
+      final uri = Uri.parse(
+        api.replaceAll(RegExp(r'/+$'), '') + '/api/v1/auth/google',
+      );
+      final response = await http
+          .post(
+            uri,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({'id_token': googleIdToken}),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) {
+        token = '';
+        return;
+      }
+      final data = Map<String, dynamic>.from(jsonDecode(response.body));
+      token = data['access_token']?.toString() ?? '';
+    } catch (_) {
+      token = '';
+    }
+  }
+
+  Future<void> _refreshGoogleCloudSession() async {
+    try {
+      final account = await nativeAuth.restoreGoogleSession();
+      if (account != null &&
+          account['id'] == nativeUserId &&
+          (account['id_token'] ?? '').isNotEmpty) {
+        googleIdToken = account['id_token']!;
+        await _exchangeGoogleToken();
+      }
+    } catch (_) {}
+  }
+
   Future<Map<String, dynamic>> request(
     String path, {
     Map<String, dynamic>? body,
     String method = 'POST',
   }) async {
     final u = Uri.parse(api.replaceAll(RegExp(r'/+$'), '') + '/api/v1/' + path);
-    final headers = {
-      'Content-Type': 'application/json',
-      if (token.isNotEmpty) 'Authorization': 'Bearer $token',
-    };
-    final response =
-        await (method == 'GET'
-                ? http.get(u, headers: headers)
-                : http.post(u, headers: headers, body: jsonEncode(body)))
-            .timeout(const Duration(seconds: 40));
+    Future<http.Response> send() {
+      final headers = {
+        'Content-Type': 'application/json',
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
+      return method == 'GET'
+          ? http.get(u, headers: headers).timeout(const Duration(seconds: 40))
+          : http
+              .post(u, headers: headers, body: jsonEncode(body))
+              .timeout(const Duration(seconds: 40));
+    }
+    var response = await send();
+    if (response.statusCode == 401 && googleIdToken.isNotEmpty) {
+      await _refreshGoogleCloudSession();
+      if (token.isNotEmpty) response = await send();
+    }
     if (response.statusCode >= 400) {
       String detail = '';
       try {
