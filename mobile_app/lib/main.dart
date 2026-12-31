@@ -218,9 +218,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                 onPressed: () async {
                   Navigator.pop(ctx);
                   try {
-                    await platform.openUpdateUrl(updateUrl);
+                    await platform.installUpdate(updateUrl);
                   } catch (_) {
-                    toast('Could not open the update download.');
+                    toast('Could not start the in-app update. Check install permission and try again.');
                   }
                 },
                 child: const Text('Update now'),
