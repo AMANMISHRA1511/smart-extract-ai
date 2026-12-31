@@ -336,7 +336,8 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
         final duplicateIndex = rows.indexWhere((existing) =>
             existing['description'] == candidate['description'] &&
             existing['quantity'] == candidate['quantity'] &&
-            existing['amount'] == candidate['amount']);
+            (existing['amount'] == candidate['amount'] ||
+                (existing['amount'] ?? '').isEmpty));
         if (duplicateIndex < 0) {
           // Avoid manufacturing extra rows by joining adjacent invoice lines.
           // Recovery adds rows only when the standard parser found none.
