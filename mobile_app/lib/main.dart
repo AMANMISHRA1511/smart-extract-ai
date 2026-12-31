@@ -16,6 +16,11 @@ import 'native_auth_stub.dart'
     if (dart.library.io) 'native_auth.dart'
     as nativeAuth;
 
+const _sessionProfileKey = 'smart_extract_mobile_profile_v1';
+const _signedOutKey = 'smart_extract_mobile_signed_out_v1';
+const _appBuild = int.fromEnvironment('APP_BUILD', defaultValue: 1);
+const _releaseApi = 'https://api.github.com/repos/AMANMISHRA1511/smart-extract-ai/releases/latest';
+
 const navy = Color(0xff242520),
     teal = Color(0xffc44915),
     pale = Color(0xffffeadb),
@@ -88,6 +93,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   static const _lockStorage = FlutterSecureStorage();
   static const _lockPinKey = 'smart_extract_app_lock_pin_v1';
   bool lockReady = false, appLockEnabled = false, appLocked = false;
+  bool updateChecking = false, updateAvailable = false;
+  int availableBuild = 0;
+  String updateUrl = '';
   final lockPinController = TextEditingController();
   String nativeUserId = '', nativeEmail = '', nativeGoogleName = '', nativeError = '';
   final nativeName = TextEditingController();
@@ -128,6 +136,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     } else {
       _loadAppLock();
       _restoreMobileSession();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkForAppUpdate(quiet: true);
+      });
     }
     connected = api.trim().isNotEmpty;
     final last = platform.read('se_currency');
@@ -158,11 +169,80 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  Future<void> _checkForAppUpdate({bool quiet = false}) async {
+    if (kIsWeb || updateChecking) return;
+    setState(() => updateChecking = true);
+    try {
+      final response = await http.get(
+        Uri.parse(_releaseApi),
+        headers: const {'Accept': 'application/vnd.github+json'},
+      ).timeout(const Duration(seconds: 12));
+      if (response.statusCode == 404) {
+        if (!quiet) toast('No signed update is published yet.');
+        return;
+      }
+      if (response.statusCode != 200) {
+        if (!quiet) toast('Could not check for updates. Try again later.');
+        return;
+      }
+      final release = Map<String, dynamic>.from(jsonDecode(response.body));
+      final tag = (release['tag_name'] ?? '').toString();
+      final match = RegExp(r'smart-extract-build-(\\d+)', caseSensitive: false).firstMatch(tag);
+      final build = int.tryParse(match?.group(1) ?? '') ?? 0;
+      final assets = (release['assets'] as List?) ?? const [];
+      final asset = assets.whereType<Map>().cast<Map<String, dynamic>>().firstWhere(
+        (a) => (a['name'] ?? '') == 'SmartExtract-release.apk',
+        orElse: () => <String, dynamic>{},
+      );
+      final url = (asset['browser_download_url'] ?? '').toString();
+      final found = build > _appBuild && url.isNotEmpty;
+      if (!mounted) return;
+      setState(() {
+        availableBuild = found ? build : 0;
+        updateUrl = found ? url : '';
+        updateAvailable = found;
+      });
+      if (!found) {
+        if (!quiet) toast('SmartExtract is up to date.');
+        return;
+      }
+      if (!quiet) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Update available'),
+            content: Text('Build $build is ready. Your invoices remain on this device. Android will ask you to approve installation.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Later')),
+              FilledButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  try {
+                    await platform.openUpdateUrl(updateUrl);
+                  } catch (_) {
+                    toast('Could not open the update download.');
+                  }
+                },
+                child: const Text('Update now'),
+              ),
+            ],
+          ),
+        );
+      }
+    } catch (_) {
+      if (!quiet) toast('Could not reach GitHub to check for an update.');
+    } finally {
+      if (mounted) setState(() => updateChecking = false);
+    }
+  }
+
   Future<void> _restoreMobileSession() async {
     // A completed Google sign-in is remembered locally so closing/reopening
     // the app does not send the user back to the sign-in screen.
     try {
-      final rawProfile = platform.read('se_native_profile_v1');
+      if (await _lockStorage.read(key: _signedOutKey) == 'true') return;
+      final secureProfile = await _lockStorage.read(key: _sessionProfileKey);
+      final rawProfile = secureProfile ?? platform.read('se_native_profile_v1');
       if (rawProfile.isEmpty) return;
       final decoded = jsonDecode(rawProfile);
       if (decoded is! Map) return;
@@ -393,12 +473,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     setState(() { nativeBusy = true; nativeError = ''; });
     try {
       final account = await nativeAuth.signInWithGoogle();
-      final rawProfile = platform.read('se_native_profile_v1');
+      final secureProfile = await _lockStorage.read(key: _sessionProfileKey);
+      final rawProfile = secureProfile ?? platform.read('se_native_profile_v1');
       Map<String, dynamic> saved = {};
       if (rawProfile.isNotEmpty) {
         final value = jsonDecode(rawProfile);
         if (value is Map) saved = Map<String, dynamic>.from(value);
       }
+      await _lockStorage.delete(key: _signedOutKey);
       if ((saved['google_id'] ?? '').toString().isNotEmpty &&
           saved['google_id'] != account['id']) {
         throw StateError('Sign in with the Google account previously used on this device.');
@@ -414,6 +496,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         nativeNeedsProfile = saved['google_id'] != account['id'];
         nativeSignedIn = !nativeNeedsProfile;
       });
+      if (!nativeNeedsProfile) toast('Signed in as $nativeEmail.');
     } catch (e) {
       setState(() => nativeError = e.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -421,7 +504,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
-  void saveMobileProfile() {
+  Future<void> saveMobileProfile() async {
     final phone = nativePhone.text.replaceAll(RegExp(r'[^0-9]'), '');
     final number = phone.startsWith('91') && phone.length == 12
         ? phone.substring(2) : phone;
@@ -440,16 +523,41 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       'shop': nativeShop.text.trim(),
       'phone': '+91$number',
     };
-    if (!platform.save('se_native_profile_v1', jsonEncode(profile))) {
+    final encoded = jsonEncode(profile);
+    try {
+      await _lockStorage.write(key: _sessionProfileKey, value: encoded);
+      await _lockStorage.delete(key: _signedOutKey);
+    } catch (_) {
+      setState(() => nativeError = 'Secure sign-in storage is unavailable on this device.');
+      return;
+    }
+    if (!platform.save('se_native_profile_v1', encoded)) {
       setState(() => nativeError = 'Could not save the profile on this device.');
       return;
     }
     setState(() { nativeNeedsProfile = false; nativeSignedIn = true; nativeError = ''; });
+    toast('Google sign-in complete.');
   }
 
   Future<void> signOutMobileGoogle() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Log out of SmartExtract?'),
+        content: const Text('Your invoices and stock stay on this device. You will need to sign in again to reopen the app.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
     try { await nativeAuth.signOutGoogle(); } catch (_) {}
-    if (mounted) setState(() { nativeSignedIn = false; nativeNeedsProfile = false; nativeUserId = ''; token = ''; });
+    try { await _lockStorage.write(key: _signedOutKey, value: 'true'); } catch (_) {}
+    if (mounted) {
+      setState(() { nativeSignedIn = false; nativeNeedsProfile = false; nativeUserId = ''; token = ''; });
+      toast('You are logged out. Your local billing data is still on this device.');
+    }
   }
 
   Widget mobileSignIn() => Scaffold(
@@ -3705,6 +3813,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               tooltip: 'App lock',
               onPressed: () => platform.lockSettings(),
               icon: const Icon(Icons.lock_outline),
+            ),
+          if (!kIsWeb)
+            IconButton(
+              tooltip: updateAvailable ? 'Update available' : 'Check for app update',
+              onPressed: updateChecking ? null : () => _checkForAppUpdate(),
+              icon: updateChecking
+                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Icon(updateAvailable ? Icons.system_update_alt_rounded : Icons.system_update_rounded),
             ),
           IconButton(
             tooltip: 'Payment reminders',
