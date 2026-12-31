@@ -11,7 +11,7 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.provider.OpenableColumns
 import android.util.Base64
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import com.google.mlkit.vision.common.InputImage
@@ -24,7 +24,7 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private var pending: MethodChannel.Result? = null
     private var pendingExport: ByteArray? = null
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
