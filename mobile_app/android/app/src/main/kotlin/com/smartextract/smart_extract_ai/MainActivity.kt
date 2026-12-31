@@ -81,7 +81,7 @@ class MainActivity : FlutterFragmentActivity() {
                     instanceFollowRedirects=true
                 }
                 connection.connect()
-                if(connection.responseCode !in 200..299) throw IllegalStateException("GitHub update download failed (\${connection.responseCode}).")
+                if(connection.responseCode !in 200..299) throw IllegalStateException("GitHub update download failed (${connection.responseCode}).")
                 val dir=File(cacheDir,"updates").apply{mkdirs()}
                 val apk=File(dir,"smartextract-update.apk")
                 connection.inputStream.use { input ->
@@ -110,7 +110,7 @@ class MainActivity : FlutterFragmentActivity() {
                     throw IllegalStateException("Update signing key does not match this installation. Update was stopped to protect your data.")
                 runOnUiThread {
                     try {
-                        val fileUri=FileProvider.getUriForFile(this,"\${packageName}.fileprovider",apk)
+                        val fileUri=FileProvider.getUriForFile(this,"${packageName}.fileprovider",apk)
                         val install=Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(fileUri,"application/vnd.android.package-archive")
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
