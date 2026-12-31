@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'dart:ui' as ui;
 import 'dart:async';
 import 'dart:convert';
@@ -127,11 +127,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   final tokenCtrl = TextEditingController();
   int editorVersion = 0;
   PatternModel get model => PatternModel(records);
+  bool get mobilePlatform => !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+       defaultTargetPlatform == TargetPlatform.iOS);
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (kIsWeb) {
+    if (!mobilePlatform) {
       lockReady = true;
     } else {
       _loadAppLock();
@@ -170,7 +173,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   }
 
   Future<void> _checkForAppUpdate({bool quiet = false}) async {
-    if (kIsWeb || updateChecking) return;
+    if (!mobilePlatform || updateChecking) return;
     setState(() => updateChecking = true);
     try {
       final response = await http.get(
@@ -187,7 +190,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       }
       final release = Map<String, dynamic>.from(jsonDecode(response.body));
       final tag = (release['tag_name'] ?? '').toString();
-      final match = RegExp(r'smart-extract-build-(\\d+)', caseSensitive: false).firstMatch(tag);
+      final match = RegExp(r'smart-extract-build-(\d+)', caseSensitive: false).firstMatch(tag);
       final build = int.tryParse(match?.group(1) ?? '') ?? 0;
       final assets = (release['assets'] as List?) ?? const [];
       final asset = assets.whereType<Map>().cast<Map<String, dynamic>>().firstWhere(
@@ -276,7 +279,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!kIsWeb &&
+    if (mobilePlatform &&
         appLockEnabled &&
         nativeSignedIn &&
         state != AppLifecycleState.resumed &&
@@ -3766,14 +3769,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   );
   @override
   Widget build(BuildContext context) {
-    if (!kIsWeb && !lockReady) {
+    if (mobilePlatform && !lockReady) {
       return const Scaffold(
         backgroundColor: bg,
         body: Center(child: CircularProgressIndicator()),
       );
     }
-    if (!kIsWeb && nativeSignedIn && appLocked) return mobileAppLock();
-    if (!kIsWeb && !nativeSignedIn) return mobileSignIn();
+    if (mobilePlatform && nativeSignedIn && appLocked) return mobileAppLock();
+    if (mobilePlatform && !nativeSignedIn) return mobileSignIn();
     final wide = MediaQuery.sizeOf(context).width > 800;
     final idx = page == 5 ? 2 : page;
     return Scaffold(
@@ -3798,7 +3801,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           ),
         ),
         actions: [
-          if (!kIsWeb)
+          if (mobilePlatform)
             IconButton(
               tooltip: 'App lock settings',
               onPressed: _configureAppLock,
@@ -3810,7 +3813,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               onPressed: signOutMobileGoogle,
               icon: const Icon(Icons.logout_rounded),
             ),
-          if (kIsWeb)
+          if (!mobilePlatform)
             IconButton(
               tooltip: 'App lock',
               onPressed: () => platform.lockSettings(),
