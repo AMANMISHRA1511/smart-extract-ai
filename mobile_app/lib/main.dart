@@ -1539,11 +1539,15 @@ class _WorkspaceState extends State<Workspace> {
     indexed = records;
     indexedCurrency = currency;
     localSales = [];
+    pendingSales = [];
     inventoryCache = {};
     prices = {};
     for (final d in records) {
       final same = value(d, 'currency') == currency;
-      if (same && value(d, 'entry') == 'sale') localSales.add(d);
+      if (same && value(d, 'entry') == 'sale') {
+        localSales.add(d);
+        if (due(d) > 0) pendingSales.add(d);
+      }
       final direction = value(d, 'stock_change');
       if (direction.isEmpty) continue;
       for (final i in parseItems(d['fields']['items'])) {
@@ -1623,7 +1627,10 @@ class _WorkspaceState extends State<Workspace> {
     return edit
         ? Tooltip(
             message: 'Choose product photo',
-            child: InkWell(onTap: () => photo(k), child: icon),
+            child: InkWell(
+              onTap: () => photo(k),
+              child: bytes == null ? icon : entrance(bytes, icon),
+            ),
           )
         : icon;
   }
@@ -1742,25 +1749,42 @@ class _WorkspaceState extends State<Workspace> {
       ),
     ),
   );
-  Widget animated(int n, {Color color = navy, double size = 30}) =>
-      TweenAnimationBuilder<double>(
-        duration: page == 5 ? Duration.zero : const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
-        tween: Tween(begin: 0, end: n.toDouble()),
-        builder: (_, v, child) => FittedBox(
-          fit: BoxFit.scaleDown,
+  Widget entrance(Object id, Widget content, {double start = .95}) {
+    if (MediaQuery.disableAnimationsOf(context)) return content;
+    return TweenAnimationBuilder<double>(
+      key: ValueKey(id),
+      duration: const Duration(milliseconds: 190),
+      tween: Tween(begin: start, end: 1),
+      curve: Curves.easeOutCubic,
+      child: RepaintBoundary(child: content),
+      builder: (_, v, c) => Transform.translate(
+        offset: Offset(0, (1 - v) * 90),
+        child: Transform.scale(
+          scale: v,
           alignment: Alignment.centerLeft,
-          child: Text(
-            moneyLabel(v.round()),
-            style: TextStyle(
-              color: color,
-              fontSize: size,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -.7,
-            ),
-          ),
+          child: c,
         ),
-      );
+      ),
+    );
+  }
+
+  Widget animated(int n, {Color color = navy, double size = 30}) => entrance(
+    'amount-$n',
+    FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text(
+        moneyLabel(n),
+        style: TextStyle(
+          color: color,
+          fontSize: size,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -.7,
+        ),
+      ),
+    ),
+    start: .975,
+  );
   Widget input(
     String name,
     String initial,
@@ -1774,7 +1798,13 @@ class _WorkspaceState extends State<Workspace> {
           ? const TextInputType.numberWithOptions(decimal: true)
           : TextInputType.text,
       decoration: InputDecoration(labelText: name),
-      onChanged: (v) => setState(() => change(v)),
+      onChanged: (v) {
+        if (!numeric || page == 4 || page == 3 || page == 0) {
+          change(v);
+        } else {
+          setState(() => change(v));
+        }
+      },
     ),
   );
   Widget pair(Widget a, Widget b) => Row(
@@ -2084,8 +2114,12 @@ class _WorkspaceState extends State<Workspace> {
     );
   }
 
-  List<Map<String, dynamic>> get unpaid =>
-      sales.where((d) => due(d) > 0).toList();
+  List<Map<String, dynamic>> pendingSales = [];
+  List<Map<String, dynamic>> get unpaid {
+    indexBooks();
+    return pendingSales;
+  }
+
   void alerts() => showModalBottomSheet(
     context: context,
     showDragHandle: true,
@@ -2197,6 +2231,15 @@ class _WorkspaceState extends State<Workspace> {
                   icon: const Icon(Icons.inventory_2_outlined),
                   label: const Text('Choose from stock'),
                 ),
+              if (prices.containsKey(product))
+                entrance(
+                  'selected-$product',
+                  ListTile(
+                    leading: thumb(product),
+                    title: Text(product),
+                    subtitle: Text('${fmtQty(stock[product] ?? 0)} available'),
+                  ),
+                ),
               input('Product', product, (v) => product = v),
               pair(
                 input('Quantity', qty, (v) => qty = v, numeric: true),
@@ -2222,16 +2265,19 @@ class _WorkspaceState extends State<Workspace> {
                 }),
               ),
               for (final r in cart)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: thumb(r['description']!),
-                  title: Text(r['description']!),
-                  subtitle: Text(
-                    '${r["quantity"]} × ${r["unit_price"]} = ${r["amount"]}',
-                  ),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => setState(() => cart.remove(r)),
+                entrance(
+                  r,
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: thumb(r['description']!),
+                    title: Text(r['description']!),
+                    subtitle: Text(
+                      '${r["quantity"]} × ${r["unit_price"]} = ${r["amount"]}',
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => setState(() => cart.remove(r)),
+                    ),
                   ),
                 ),
               const Divider(height: 32),
@@ -2481,18 +2527,7 @@ class _WorkspaceState extends State<Workspace> {
               ],
             ),
           Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 110),
-              transitionBuilder: (c, a) => FadeTransition(
-                opacity: a,
-                child: SlideTransition(
-                  position: Tween(
-                    begin: const Offset(0, .025),
-                    end: Offset.zero,
-                  ).animate(a),
-                  child: c,
-                ),
-              ),
+            child: RepaintBoundary(
               child: SingleChildScrollView(
                 key: ValueKey(page),
                 padding: EdgeInsets.all(wide ? 32 : 16),
@@ -2512,7 +2547,12 @@ class _WorkspaceState extends State<Workspace> {
                                   onPressed: () => go(0),
                                   icon: const Icon(Icons.arrow_back),
                                 ),
-                              titleLine(names[page]),
+                              Flexible(
+                                child: entrance(
+                                  'heading-$page',
+                                  titleLine(names[page]),
+                                ),
+                              ),
                             ],
                           ),
                         switch (page) {
