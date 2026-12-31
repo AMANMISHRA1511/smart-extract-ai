@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-const key='se_lock_v1',enc=new TextEncoder(),random=n=>crypto.getRandomValues(new Uint8Array(n));
+const key=(window.accountPrefix||'')+'se_lock_v1',enc=new TextEncoder(),random=n=>crypto.getRandomValues(new Uint8Array(n));
 const encode=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 const decode=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
 async function hash(pin,salt){
@@ -100,6 +100,7 @@ function login(manage=false){
   }
   error.textContent=p.retry>Date.now()?'Wait 30 seconds before trying again.':'Incorrect passcode.';
  });
+ if(window.accountPrefix)button('Sign out',()=>location.reload());
  if(manage)button('Cancel',close);
  else if(p.pass)button('Fingerprint or device unlock',async token=>{
   if(await verify(p.pass)&&token===generation)close();else throw Error();
@@ -125,9 +126,9 @@ function welcome(){
 }
 window.smartLockSettings=()=>{
  if(locked)return;
- if(!read())return setup(null);
+ if(!read()&&!window.accountPrefix)return setup(null);
  screen('App lock','Locks when you leave the tab or after five minutes without activity.');
- button('Lock now',()=>login());button('Sign-in settings',()=>login(true));button('Cancel',close);
+ button('Lock now',()=>login());if(read())button('Sign-in settings',()=>login(true));else button('Enable passcode',()=>setup(null));if(window.accountPrefix)button('Sign out',()=>location.reload());button('Cancel',close);
 };
 function autoLock(){if(read()&&(!locked||dialog.querySelector('h2').textContent==='Confirm passcode'))login();}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)autoLock();});
@@ -135,5 +136,5 @@ window.addEventListener('pagehide',autoLock);
 window.addEventListener('storage',e=>{if(e.key===key&&read())login();});
 for(const event of ['pointerdown','keydown','wheel','touchstart'])window.addEventListener(event,()=>{if(!locked)last=Date.now();},{capture:true,passive:true});
 setInterval(()=>{if(Date.now()-last>=300000)autoLock();},5000);
-if(read())login();else if(!localStorage.getItem('se_guest'))welcome();
+if(read())login();else if(!window.accountPrefix&&!localStorage.getItem('se_guest'))welcome();
 })();
