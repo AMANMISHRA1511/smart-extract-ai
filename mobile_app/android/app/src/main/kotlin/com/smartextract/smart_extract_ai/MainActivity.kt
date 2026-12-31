@@ -37,6 +37,13 @@ class MainActivity : FlutterActivity() {
                         pending=result
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 100)
                     }
+                    "backupInput" -> {
+                        if(pending!=null){result.error("BUSY","Another file operation is active",null);return@setMethodCallHandler}
+                        pending=result
+                        val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json","text/plain"))
+                        startActivityForResult(intent, 102)
+                    }
                     "ocr" -> recognize(call.argument<String>("data")!!,call.argument<String>("language") ?: "eng",call.argument<String>("preferred") ?: "",result)
                     "translate" -> translate(call.argument<String>("text") ?: "",call.argument<String>("language") ?: "en",result)
                     "download" -> export(call.argument<String>("name") ?: "document.json",call.argument<String>("type") ?: "application/json", (call.argument<String>("data") ?: "").toByteArray(Charsets.UTF_8),result)
@@ -54,7 +61,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Activity result callback")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode!=100 && requestCode!=101)return
+        if(requestCode!=100 && requestCode!=101 && requestCode!=102)return
         val result=pending ?: return
         pending=null
         val uri=data?.data
@@ -63,6 +70,14 @@ class MainActivity : FlutterActivity() {
             if(requestCode==101){
                 contentResolver.openOutputStream(uri)?.use { it.write(pendingExport ?: ByteArray(0)) }
                 pendingExport=null;result.success("saved");return
+            }
+            if(requestCode==102){
+                val bytes=contentResolver.openInputStream(uri)?.use {
+                    val output=ByteArrayOutputStream();val buffer=ByteArray(8192)
+                    while(true){val n=it.read(buffer);if(n<0)break;if(output.size()+n>50000000)throw IllegalArgumentException("Backup is larger than 50 MB.");output.write(buffer,0,n)}
+                    output.toByteArray()
+                } ?: ByteArray(0)
+                result.success(String(bytes,Charsets.UTF_8).removePrefix("\uFEFF"));return
             }
             val bytes=contentResolver.openInputStream(uri)?.use { val output=ByteArrayOutputStream();val buffer=ByteArray(8192);while(output.size()<=12000000){val n=it.read(buffer);if(n<0)break;output.write(buffer,0,n)};output.toByteArray() } ?: ByteArray(0)
             if(bytes.size>12000000){result.success(JSONObject().put("error","Maximum image size is 12 MB.").toString());return}
