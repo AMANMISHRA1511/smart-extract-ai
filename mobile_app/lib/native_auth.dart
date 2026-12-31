@@ -25,4 +25,24 @@ Future<Map<String, String>> signInWithGoogle() async {
   };
 }
 
+Future<Map<String, String>?> restoreGoogleSession() async {
+  try {
+    final google = GoogleSignIn.instance;
+    await google.initialize(
+      serverClientId: _serverClientId.isEmpty ? null : _serverClientId,
+      clientId: _iosClientId.isEmpty ? null : _iosClientId,
+    );
+    final account = await google.attemptLightweightAuthentication();
+    if (account == null || account.id.isEmpty) return null;
+    return {
+      'id': account.id,
+      'email': account.email,
+      'name': account.displayName ?? '',
+      'id_token': account.authentication.idToken ?? '',
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 Future<void> signOutGoogle() => GoogleSignIn.instance.signOut();
