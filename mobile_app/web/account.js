@@ -2,14 +2,15 @@
 (()=>{
 'use strict';
 const authUrl='', publishableKey='';
-function loadApp(userId){
+function loadApp(userId,legacy=false){
  if(!userId)throw Error("Sign-in required");
  {
-  const prefix='account:'+userId+':';
+  const prefix=legacy?'':'account:'+userId+':';
+  window.legacyWorkspace=legacy;
   const read=window.smartRead,save=window.smartSave;
   window.smartRead=k=>read(prefix+k);
   window.smartSave=(k,v)=>save(prefix+k,v);
-  window.accountPrefix=prefix;
+  window.accountPrefix='account:'+userId+':';
  }
  const lock=document.createElement('script');
  lock.src='lock.js';
@@ -28,9 +29,10 @@ async function accountLogin(){
  main p{color:#655f58;line-height:1.5}
  main button,main input{display:block;font:inherit;border:1px solid #d8cfc6;background:white;border-radius:14px;width:100%;padding:16px;margin:14px 0;box-sizing:border-box}
  main button{cursor:pointer;font-weight:600}
- main button[type=submit]{background:#b9400a;color:white}
+ main #google,main button[type=submit]{background:#b9400a;color:white}
  </style><b>◆ SmartExtract</b><h1>Sign in</h1><p>Verify your Google account to access your billing workspace.</p>
  <button id="google">Continue with Google</button>
+ <p>SmartExtract shares Google sign-in with ShudhStyle. Bills stay in this browser.</p>
  <output role="alert"></output>`;
  document.body.append(root);
  const google=root.querySelector('#google'),message=root.querySelector('output');
@@ -39,7 +41,7 @@ async function accountLogin(){
   message.textContent='Google sign-in is not configured. Contact the app owner.';
   return;
  }
- const base=authUrl+'/auth/v1/',redirect=location.origin+location.pathname;
+ const base=authUrl+'/auth/v1/',redirect=location.origin+'/';
  const b64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
  async function post(path,data){
   const r=await fetch(base+path,{method:'POST',headers:{apikey:publishableKey,'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(20000)});
@@ -53,7 +55,26 @@ async function accountLogin(){
        i.identity_data.email?.toLowerCase()===user.email.toLowerCase()))throw Error();
   window.verifiedEmail=user.email;
   window.googleName=user.user_metadata?.full_name||'';
-  root.remove();loadApp(user.id);
+  const open=legacy=>{root.remove();loadApp(user.id,legacy);};
+  const owner=window.smartRead('se_linked_account');
+  if(owner)return open(owner===user.id);
+  const prior=['se_records_v1','se_draft_v1','se_business_v1','se_lock_v1'].some(k=>window.smartRead(k));
+  if(!prior||window.smartRead('account:'+user.id+':se_business_v1'))return open(false);
+  google.remove();
+  root.querySelector('h1').textContent='Existing workspace';
+  root.querySelector('p').textContent='Use the existing bills on this browser with '+user.email+'? Your current app lock still applies. Nothing is uploaded.';
+  const link=document.createElement('button'),fresh=document.createElement('button');
+  link.textContent='Link existing workspace';fresh.textContent='Start a separate workspace';
+  link.onclick=()=>{
+   if(window.smartRead('se_linked_account'))return location.reload();
+   window.linkAfterUnlock=()=>{
+    const current=window.smartRead('se_linked_account');
+    if((current&&current!==user.id)||!window.smartSave('se_linked_account',user.id))throw Error('Unable to link workspace');
+   };
+   open(true);
+  };
+  fresh.onclick=()=>open(false);
+  root.append(link,fresh);
  }
  async function run(fn){
   message.textContent='Please wait…';
@@ -69,10 +90,12 @@ async function accountLogin(){
   location.assign(base+'authorize?'+new URLSearchParams({provider:'google',redirect_to:redirect,code_challenge:challenge,code_challenge_method:'s256'}));
  });
  const auth_code=new URLSearchParams(location.search).get('code');
+ if(location.hash.includes('error=')||new URLSearchParams(location.search).has('error')){history.replaceState(null,'',redirect);message.textContent='Google sign-in was cancelled or declined.';}
  if(auth_code){
   history.replaceState(null,'',redirect);
   const code_verifier=sessionStorage.getItem('se_pkce');sessionStorage.removeItem('se_pkce');
-  if(code_verifier)await run(async()=>start(await post('token?grant_type=pkce',{auth_code,code_verifier})));
+  if(!code_verifier)message.textContent='Sign in again in this same tab.';
+  else await run(async()=>start(await post('token?grant_type=pkce',{auth_code,code_verifier})));
  }
 }
 return accountLogin();

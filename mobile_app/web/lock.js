@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-const key=(window.accountPrefix||'')+'se_lock_v1',enc=new TextEncoder(),random=n=>crypto.getRandomValues(new Uint8Array(n));
+const key=(window.legacyWorkspace?'':window.accountPrefix||'')+'se_lock_v1',enc=new TextEncoder(),random=n=>crypto.getRandomValues(new Uint8Array(n));
 const encode=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 const decode=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
 async function hash(pin,salt){
@@ -54,7 +54,12 @@ function screen(title,info){
  dialog.querySelector('h2').textContent=title;dialog.querySelector('p').textContent=info;
  if(!dialog.open)dialog.showModal();
 }
-function close(){if(window.accountPrefix&&!profile().phone){locked=false;return registration();}generation++;locked=false;last=Date.now();form.replaceChildren();dialog.close();}
+function linkWorkspace(){
+ if(!window.linkAfterUnlock)return true;
+ try{window.linkAfterUnlock();delete window.linkAfterUnlock;return true;}
+ catch{screen('Unable to link','Check available browser storage, then sign in again.');button('Sign out',()=>location.reload());return false;}
+}
+function close(){if(!linkWorkspace())return;if(window.accountPrefix&&!profile().phone){locked=false;return registration();}generation++;locked=false;last=Date.now();form.replaceChildren();dialog.close();}
 function field(label,pin=true){
  const i=document.createElement('input');i.placeholder=label;i.setAttribute('aria-label',label);i.autocomplete='off';
  i.maxLength=pin?6:40;if(pin){i.type='password';i.inputMode='numeric';}
@@ -70,7 +75,7 @@ function button(label,fn){
  };form.append(b);
 }
 form.onsubmit=e=>{e.preventDefault();form.querySelector('button')?.click();};
-const profileKey=(window.accountPrefix||'')+'se_business_v1';
+const profileKey=(window.legacyWorkspace?'':window.accountPrefix||'')+'se_business_v1';
 function profile(){
  try{return JSON.parse(localStorage.getItem(profileKey))||{};}catch{return {};}
 }
@@ -85,7 +90,7 @@ function registration(edit=false){
  };
  const name=add('Full name',old.name||window.googleName,'name');
  const shop=add('Shop or business name',old.shop,'organization');
- const phone=add('Mobile number (+91)',old.phone||localStorage.getItem((window.accountPrefix||'')+'contact_phone'),'tel');
+ const phone=add('Mobile number (+91)',old.phone||localStorage.getItem((window.legacyWorkspace?'':window.accountPrefix||'')+'contact_phone'),'tel');
  phone.type='tel';phone.placeholder='10-digit mobile number';phone.maxLength=20;
  const hint=document.createElement('p');hint.textContent='Contact only. No OTP will be sent.';form.append(hint);
  button('Save profile',()=>{
@@ -170,5 +175,5 @@ window.addEventListener('pagehide',autoLock);
 window.addEventListener('storage',e=>{if(e.key===key&&read())login();});
 for(const event of ['pointerdown','keydown','wheel','touchstart'])window.addEventListener(event,()=>{if(!locked)last=Date.now();},{capture:true,passive:true});
 setInterval(()=>{if(Date.now()-last>=300000)autoLock();},5000);
-if(read())login();else if(!profile().phone&&(window.accountPrefix||!localStorage.getItem('se_guest')))welcome();
+if(read())login();else if(linkWorkspace()&&!profile().phone&&(window.accountPrefix||!localStorage.getItem('se_guest')))welcome();
 })();
