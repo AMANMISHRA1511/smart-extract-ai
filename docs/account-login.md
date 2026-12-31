@@ -1,8 +1,9 @@
-# Web account sign-in
+# SmartExtract Google sign-in
 
-Before switching, download a backup under Invoices. Existing local data stays in its original browser storage. Choose Link existing workspace only on your own device and account. This binds the original browser storage to that account after any existing app lock is satisfied. Otherwise choose a separate workspace. Account workspaces are browser-local, unencrypted and separated by Supabase user ID. Only a verified Google email can sign in. Registration requires full name, business name and an Indian mobile number. The number is unverified. Profile details are stored only in this browser. Use the lock icon and Edit profile to change them. Without credentials the web application stays locked. This is not a cloud database or a security boundary against someone with browser storage access.
+Use a separate Google Cloud project with SmartExtract branding. Create a Web application OAuth client with the exact JavaScript origin https://smartextract-ai-aman.ashish-mishr-2686.chatgpt.site and add the intended account as a test user if applicable. Set clientId in mobile_app/web/account.js at deployment. No client secret or Supabase configuration is used.
 
-1. In Supabase Auth enable Google with a Google OAuth web client. Register the Supabase callback URL in Google. Allow the exact deployed site URL with trailing slash in Supabase redirects.
-2. The client accepts Google only. Preserve shared provider settings, the original Site URL and all existing redirects. Shared authentication means shared identities and project quotas. No SMS provider is needed.
-3. Set authUrl to the Supabase project HTTPS URL without trailing slash and publishableKey to its public publishable key in mobile_app/web/account.js before building. Missing configuration disables sign-in. Never put service keys or provider secrets here.
-4. Build and deploy the web app. Test Google sign-in on a staging origin with approved test accounts. Sign out via the lock menu. Reload requires a new login. Device unlock is a secondary local lock.
+Run node test/account.cjs and node test/local_login.cjs from mobile_app. Test live Google sign-in in a standalone browser. Missing configuration blocks sign-in.
+
+Google Identity Services returns a credential which the browser checks against Google public keys for local workspace selection. Local records are unencrypted. A server must independently authenticate requests before granting any cloud data access.
+
+Back up existing invoices before migrating. Google subject IDs differ from Supabase IDs. Previously linked or account-specific records remain in their old browser namespaces and require backup restore. Unlinked legacy storage can be linked after existing lock verification. Keep the original store login unchanged.

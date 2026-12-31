@@ -1,7 +1,7 @@
-// Set these two public values at deployment. Never use a service role key.
+// Set the public Google web client ID at deployment. Never use a service role key.
 (()=>{
 'use strict';
-const authUrl='', publishableKey='';
+const clientId='';
 function loadApp(userId,legacy=false){
  if(!userId)throw Error("Sign-in required");
  {
@@ -31,30 +31,22 @@ async function accountLogin(){
  main button{cursor:pointer;font-weight:600}
  main #google,main button[type=submit]{background:#b9400a;color:white}
  </style><b>◆ SmartExtract</b><h1>Sign in</h1><p>Verify your Google account to access your billing workspace.</p>
- <button id="google">Continue with Google</button>
- <p>SmartExtract shares Google sign-in with ShudhStyle. Bills stay in this browser.</p>
+ <div id="google"></div>
+ <p>Your bills stay in this browser.</p>
  <output role="alert"></output>`;
  document.body.append(root);
  const google=root.querySelector('#google'),message=root.querySelector('output');
- if(!authUrl||!publishableKey){
+ if(!clientId){
   google.disabled=true;
   message.textContent='Google sign-in is not configured. Contact the app owner.';
   return;
  }
- const base=authUrl+'/auth/v1/',redirect=location.origin+'/';
- const b64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
- async function post(path,data){
-  const r=await fetch(base+path,{method:'POST',headers:{apikey:publishableKey,'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(20000)});
-  if(!r.ok)throw Error();
-  return r.json();
- }
- function start(session){
-  const user=session.user;
-  if(user?.app_metadata?.provider!=='google'||!session.access_token||!user?.id||!user.email_confirmed_at||!user.email||
-     !user.identities?.some(i=>i.provider==='google'&&i.identity_data?.email_verified===true&&
-       i.identity_data.email?.toLowerCase()===user.email.toLowerCase()))throw Error();
+ const nonce=crypto.randomUUID();
+ async function start(jwt){
+  const payload=await verify(jwt,nonce);
+  const user={id:'google-'+payload.sub,email:payload.email};
   window.verifiedEmail=user.email;
-  window.googleName=user.user_metadata?.full_name||'';
+  window.googleName=payload.name||'';
   const open=legacy=>{root.remove();loadApp(user.id,legacy);};
   const owner=window.smartRead('se_linked_account');
   if(owner)return open(owner===user.id);
@@ -76,27 +68,39 @@ async function accountLogin(){
   fresh.onclick=()=>open(false);
   root.append(link,fresh);
  }
- async function run(fn){
-  message.textContent='Please wait…';
-  google.disabled=true;
-  try{await fn();message.textContent='';}
-  catch{message.textContent='Could not complete sign-in. Try again with a verified Google account.';}
-  finally{google.disabled=false;}
- }
- google.onclick=()=>run(async()=>{
-  const verifier=b64(crypto.getRandomValues(new Uint8Array(48)));
-  const challenge=b64(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));
-  sessionStorage.setItem('se_pkce',verifier);
-  location.assign(base+'authorize?'+new URLSearchParams({provider:'google',redirect_to:redirect,code_challenge:challenge,code_challenge_method:'s256'}));
- });
- const auth_code=new URLSearchParams(location.search).get('code');
- if(location.hash.includes('error=')||new URLSearchParams(location.search).has('error')){history.replaceState(null,'',redirect);message.textContent='Google sign-in was cancelled or declined.';}
- if(auth_code){
-  history.replaceState(null,'',redirect);
-  const code_verifier=sessionStorage.getItem('se_pkce');sessionStorage.removeItem('se_pkce');
-  if(!code_verifier)message.textContent='Sign in again in this same tab.';
-  else await run(async()=>start(await post('token?grant_type=pkce',{auth_code,code_verifier})));
- }
+ const sdk=document.createElement('script');
+ sdk.src='https://accounts.google.com/gsi/client';
+ sdk.onerror=()=>{message.textContent='Google sign-in could not load. Open this site in Chrome and check your connection.';};
+ sdk.onload=()=>{
+  const id=window.google.accounts.id;
+  id.initialize({client_id:clientId,nonce,auto_select:false,callback:async response=>{
+   message.textContent='Checking your Google account…';
+   try{await start(response.credential);message.textContent='';}
+   catch{message.textContent='Google verification failed. Reload in Chrome and try again.';}
+  }});
+  id.renderButton(google,{type:'standard',theme:'outline',size:'large',text:'continue_with',shape:'pill'});
+ };
+ document.body.append(sdk);
+}
+async function verify(jwt,nonce){
+ const decode=v=>Uint8Array.from(atob(v.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+ const json=v=>JSON.parse(new TextDecoder().decode(decode(v)));
+ const parts=jwt.split('.');
+ if(parts.length!==3)throw Error();
+ const [header,body,signature]=parts,h=json(header);
+ if(h.alg!=='RS256'||!h.kid)throw Error();
+ const r=await fetch('https://www.googleapis.com/oauth2/v3/certs',{signal:AbortSignal.timeout(12000)});
+ if(!r.ok)throw Error();
+ const jwk=(await r.json()).keys.find(k=>k.kid===h.kid&&k.kty==='RSA'&&k.use==='sig');
+ if(!jwk)throw Error();
+ const alg='RSASSA-PKCS1-v1_5';
+ const key=await crypto.subtle.importKey('jwk',jwk,{name:alg,hash:'SHA-256'},false,['verify']);
+ if(!await crypto.subtle.verify(alg,key,decode(signature),new TextEncoder().encode(header+'.'+body)))throw Error();
+ const p=json(body);
+ if(!['accounts.google.com','https://accounts.google.com'].includes(p.iss)||p.aud!==clientId||
+    !Number.isFinite(p.exp)||p.exp<=Date.now()/1000||p.nonce!==nonce||
+    !p.email||p.email_verified!==true||!p.sub)throw Error();
+ return p;
 }
 return accountLogin();
 })();
