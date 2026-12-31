@@ -239,6 +239,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
   );
   var table = false, detected = false, incomplete = false;
   final rows = <Map<String, String>>[];
+  final tableLines = <String>[];
   for (final line in text.split('\n')) {
     if (header.hasMatch(line)) {
       table = true;
@@ -254,6 +255,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     }
     if (!table && !(RegExp(r'[$₹€£]').hasMatch(line) && row.hasMatch(line)))
       continue;
+    if (table) tableLines.add(line);
     final match = row.firstMatch(line), m = match ?? partial.firstMatch(line);
     if (m == null) {
       if (RegExp(r'\d.*[$₹€£]|[$₹€£].*\d').hasMatch(line)) incomplete = true;
@@ -290,6 +292,35 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
       'amount': a == null ? '' : formatMoney(a),
     };
     rows.add(item);
+  }
+  // ML Kit sometimes returns each table cell as its own text line. When
+  // the normal one-line parser found nothing, join short sliding windows from
+  // the detected table and retry the same strict 4-column row pattern.
+  if (rows.isEmpty && tableLines.length >= 2) {
+    for (var start = 0; start < tableLines.length; start++) {
+      for (var width = 2; width <= 5 && start + width <= tableLines.length; width++) {
+        final joined = tableLines.skip(start).take(width).join(' ').replaceAll(RegExp(r'\\s+'), ' ').trim();
+        final match = row.firstMatch(joined);
+        if (match == null) continue;
+        final q = double.tryParse(match.group(2)!);
+        final p = parseMoney(match.group(3)!);
+        final amount = parseMoney(match.group(4)!);
+        if (q == null || q <= 0 || p == null || amount == null) continue;
+        final description = match.group(1)!.replaceAll('|', '').trim();
+        if (description.isEmpty) continue;
+        final candidate = {
+          'description': description,
+          'quantity': fmtQty(q),
+          'unit_price': formatMoney(p),
+          'amount': formatMoney(amount),
+        };
+        final duplicate = rows.any((existing) =>
+            existing['description'] == candidate['description'] &&
+            existing['quantity'] == candidate['quantity'] &&
+            existing['amount'] == candidate['amount']);
+        if (!duplicate) rows.add(candidate);
+      }
+    }
   }
   final repaired = reconcileScan(rows, f, integerTotal);
   if (rows.isNotEmpty) f['items'] = jsonEncode(rows);
