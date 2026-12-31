@@ -3,6 +3,12 @@
 Flutter document processing workspace and a single FastAPI backend. Free local OCR and a
 tenant-scoped adaptive student extractor are the default. No paid API is called by default.
 
+## Billing dashboard
+
+New invoice records sales separately from scans. Add products, apply the fixed discount before percentage tax, enter receipts, and approve the sale. The ledger groups customers by name and currency. Record subsequent payments from a sale or its in-app reminder. Only unpaid and partially paid balances appear in reminders for the selected currency. These are in-app alerts while open, without push delivery.
+
+Stock is shared across currencies by product name. Add opening quantities and unit costs under Stock. Enable stock deduction on a sale to subtract quantities when approved. Deleting a record reverses its local movements. Data is stored in local browser storage. Export important records before clearing storage.
+
 ## Invoice calculation and review
 
 Invoice extraction supports document identifiers, customer, currency, item descriptions,
@@ -58,9 +64,7 @@ multi-user deployment. Production requires configuration as described below.
 3. Add SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY to Render environment.
    **Never** place the service-role key in Flutter or GitHub. Set CORS_ORIGINS to your exact web
    origin(s), not a wildcard. Keep APP_ENV=production. Use Supabase Auth to create sessions.
-4. The Flutter Settings screen accepts the HTTPS backend URL and a short-lived Supabase
-   access token for a protected connection. Token lives in memory. A production in-app
-   registration/login and token-refresh UX is still necessary.
+4. This consumer build hides technical configuration and runs locally. Use the backend API separately for cloud integrations.
 5. Cloud teachers are disabled by default. Configure only models/accounts that currently
    qualify for no-billing usage and acceptable retention; use the backend.env.example variable
    names (actual file: backend/.env.example). Models/providers change. Gemini, Groq,

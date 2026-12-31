@@ -9,11 +9,11 @@ import 'platform_native.dart'
     if (dart.library.js_interop) 'platform_web.dart'
     as platform;
 
-const navy = Color(0xff132b43),
-    teal = Color(0xff087e77),
-    pale = Color(0xffe9f5f2),
-    muted = Color(0xff64768b),
-    bg = Color(0xfff3f6fa);
+const navy = Color(0xff242520),
+    teal = Color(0xffc44915),
+    pale = Color(0xffffeadb),
+    muted = Color(0xff726e65),
+    bg = Color(0xfff8f6f1);
 void main() => runApp(const SmartExtractApp());
 
 class SmartExtractApp extends StatelessWidget {
@@ -267,9 +267,7 @@ class _WorkspaceState extends State<Workspace> {
       rawCtrl.text = raw;
       quality = recognized['quality'] ?? recognized['quality_bucket'] ?? '';
       variant = recognized['variant'] ?? recognized['ocr_variant'] ?? '';
-      setState(
-        () => status = 'Retrieving patterns and preparing editable fields…',
-      );
+      setState(() => status = 'Preparing your invoice…');
       await extractText();
     } catch (e) {
       if (mounted) {
@@ -496,6 +494,7 @@ class _WorkspaceState extends State<Workspace> {
       Map<String, dynamic>.from(d['fields']),
       acknowledged: d['fields']['calculation_acknowledged'] == true,
     );
+    if (value(d, 'entry') == 'sale') f['tax_rate'] = value(d, 'tax_rate');
     if (type == 'PDF') {
       platform.pdf(jsonEncode(d['fields']), '$name.pdf');
     } else {
@@ -555,7 +554,7 @@ class _WorkspaceState extends State<Workspace> {
       builder: (ctx) => AlertDialog(
         title: const Text('Delete verified document?'),
         content: const Text(
-          'Its learned patterns will also be removed from this device. Cloud copies, if any, are not deleted.',
+          'Linked payments and stock changes will also be reversed.',
         ),
         actions: [
           TextButton(
@@ -611,222 +610,11 @@ class _WorkspaceState extends State<Workspace> {
         ),
       ],
     ),
-    child: child,
-  );
-  Widget stat(String label, String number, IconData icon) => panel(
-    Row(
-      children: [
-        Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            color: pale,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icon, color: teal),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: const TextStyle(color: muted, fontSize: 12)),
-              const SizedBox(height: 4),
-              Text(
-                number,
-                style: const TextStyle(
-                  color: navy,
-                  fontSize: 25,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
-    padding: const EdgeInsets.all(16),
-  );
-  Widget nav(int idx, String label, IconData icon) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-    child: Material(
-      color: page == idx ? const Color(0xffe5f7f4) : Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
-      child: ListTile(
-        leading: Icon(
-          icon,
-          color: page == idx ? teal : const Color(0xffb1c4d8),
-        ),
-        title: Text(
-          label,
-          style: TextStyle(
-            color: page == idx ? navy : Colors.white,
-            fontWeight: page == idx ? FontWeight.bold : FontWeight.w500,
-            fontSize: 14,
-          ),
-        ),
-        selected: page == idx,
-        selectedTileColor: const Color(0xffe5f7f4),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        onTap: () => setState(() => page = idx),
-      ),
-    ),
-  );
-  Widget sidebar() => Container(
-    width: 244,
-    color: navy,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 25, 12, 32),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.asset(
-                  'assets/branding/app_logo.png',
-                  width: 42,
-                  height: 42,
-                ),
-              ),
-              const SizedBox(width: 10),
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'SmartExtract AI',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  Text(
-                    'DOCUMENT WORKSPACE',
-                    style: TextStyle(
-                      color: Color(0xffa9bfd1),
-                      fontSize: 9,
-                      letterSpacing: .8,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        nav(0, 'New scan', Icons.document_scanner_outlined),
-        nav(1, 'Verified documents', Icons.folder_copy_outlined),
-        nav(2, 'Learning centre', Icons.psychology_outlined),
-        nav(3, 'Settings', Icons.settings_outlined),
-        const Spacer(),
-        Padding(
-          padding: const EdgeInsets.all(20),
-          child: Row(
-            children: [
-              const Icon(Icons.shield_outlined, color: Color(0xff88dac9)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  connected ? 'Cloud connected' : 'On-device processing',
-                  style: const TextStyle(
-                    color: Color(0xffc4d4e6),
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-  Widget stepper() => Row(
-    children: List.generate(
-      3,
-      (i) => Expanded(
-        child: Row(
-          children: [
-            Container(
-              width: 25,
-              height: 25,
-              decoration: BoxDecoration(
-                color: step >= i ? teal : const Color(0xffe2e8ee),
-                shape: BoxShape.circle,
-              ),
-              child: Center(
-                child: step > i
-                    ? const Icon(Icons.check, size: 15, color: Colors.white)
-                    : Text(
-                        '${i + 1}',
-                        style: TextStyle(
-                          color: step >= i ? Colors.white : muted,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12,
-                        ),
-                      ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                ['Capture', 'Extract', 'Review'][i],
-                style: TextStyle(
-                  color: step >= i ? navy : muted,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (i < 2) const Expanded(child: Divider(indent: 6, endIndent: 8)),
-          ],
-        ),
-      ),
-    ),
+    child: Material(type: MaterialType.transparency, child: child),
   );
   Widget scan() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      heading(
-        'New document',
-        'Scan, enhance and extract information into structured English fields.',
-      ),
-      const SizedBox(height: 22),
-      LayoutBuilder(
-        builder: (context, c) => Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            SizedBox(
-              width: c.maxWidth > 650 ? (c.maxWidth - 24) / 3 : c.maxWidth,
-              child: stat(
-                'Verified documents',
-                '${records.length}',
-                Icons.verified_outlined,
-              ),
-            ),
-            SizedBox(
-              width: c.maxWidth > 650 ? (c.maxWidth - 24) / 3 : c.maxWidth,
-              child: stat(
-                'Learned labels',
-                '${model.labels.length}',
-                Icons.auto_awesome_outlined,
-              ),
-            ),
-            SizedBox(
-              width: c.maxWidth > 650 ? (c.maxWidth - 24) / 3 : c.maxWidth,
-              child: stat(
-                'Processing mode',
-                connected ? 'Hybrid' : 'Local',
-                Icons.shield_outlined,
-              ),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 22),
-      panel(stepper()),
-      const SizedBox(height: 18),
       if (step == 3)
         panel(
           Column(
@@ -1127,19 +915,6 @@ class _WorkspaceState extends State<Workspace> {
           ),
         ] else ...[
           if (busy) const LinearProgressIndicator(),
-          Row(
-            children: [
-              const Icon(Icons.hub_outlined, color: teal, size: 18),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  '$provider · $retrieved retrieved patterns · $learned learned fields',
-                  style: const TextStyle(fontSize: 12, color: muted),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
           if (fields.containsKey('items')) ...[
             invoiceItemsEditor(),
             const SizedBox(height: 16),
@@ -1223,11 +998,11 @@ class _WorkspaceState extends State<Workspace> {
             value: learn,
             onChanged: (v) => setState(() => learn = v!),
             title: const Text(
-              'Learn from verified corrections',
+              'Remember corrections',
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             ),
             subtitle: const Text(
-              'Store pattern feedback on this device.',
+              'For similar documents on this device.',
               style: TextStyle(fontSize: 12),
             ),
             controlAffinity: ListTileControlAffinity.leading,
@@ -1253,7 +1028,7 @@ class _WorkspaceState extends State<Workspace> {
                   ? null
                   : approve,
               icon: const Icon(Icons.verified_outlined),
-              label: const Text('Approve & save JSON'),
+              label: const Text('Approve & save'),
             ),
           ),
         ],
@@ -1554,300 +1329,326 @@ class _WorkspaceState extends State<Workspace> {
       ),
     ],
   );
-  Widget learning() => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+  final names = [
+    'Overview',
+    'Scan',
+    'Invoices',
+    'Ledger',
+    'Stock',
+    'New invoice',
+  ];
+  final icons = [
+    Icons.space_dashboard_outlined,
+    Icons.document_scanner_outlined,
+    Icons.receipt_long_outlined,
+    Icons.people_outline,
+    Icons.inventory_2_outlined,
+  ];
+  String currency = 'INR',
+      customer = '',
+      product = '',
+      qty = '1',
+      price = '',
+      taxPct = '0',
+      discount = '0',
+      paid = '';
+  bool track = false;
+  final cart = <Map<String, String>>[];
+  int cents(dynamic v) => ((parseMoney('$v') ?? 0) * 100).round();
+  String cash(int n) => (n / 100).toStringAsFixed(2);
+  String moneyLabel(int n) =>
+      '${currency == "INR" ? "₹" : currency + " "}${cash(n)}';
+  List<Map<String, dynamic>> get sales => records
+      .where(
+        (d) => value(d, 'entry') == 'sale' && value(d, 'currency') == currency,
+      )
+      .toList();
+  int due(Map<String, dynamic> d) =>
+      cents(value(d, 'total')) - cents(value(d, 'paid'));
+  Map<String, double> get stock {
+    final m = <String, double>{};
+    for (final d in records) {
+      if (value(d, 'stock_change').isEmpty) continue;
+      for (final i in parseItems(d['fields']['items'])) {
+        final k = i['description']!.trim().toLowerCase();
+        m[k] =
+            (m[k] ?? 0) +
+            (double.tryParse(i['quantity']!) ?? 0) *
+                (value(d, 'stock_change') == 'in' ? 1 : -1);
+      }
+    }
+    return m;
+  }
+
+  void go(int i) => setState(() => page = i);
+  Widget titleLine(String label) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 16),
+    child: Text(
+      label,
+      style: const TextStyle(
+        fontSize: 21,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -.6,
+        color: navy,
+      ),
+    ),
+  );
+  Widget animated(int n, {Color color = navy, double size = 30}) =>
+      TweenAnimationBuilder<double>(
+        duration: const Duration(milliseconds: 330),
+        curve: Curves.easeOut,
+        tween: Tween(begin: 0, end: n.toDouble()),
+        builder: (_, v, child) => FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            moneyLabel(v.round()),
+            style: TextStyle(
+              color: color,
+              fontSize: size,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -.7,
+            ),
+          ),
+        ),
+      );
+  Widget input(
+    String name,
+    String initial,
+    ValueChanged<String> change, {
+    bool numeric = false,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextFormField(
+      initialValue: initial,
+      keyboardType: numeric
+          ? const TextInputType.numberWithOptions(decimal: true)
+          : TextInputType.text,
+      decoration: InputDecoration(labelText: name),
+      onChanged: (v) => setState(() => change(v)),
+    ),
+  );
+  Widget pair(Widget a, Widget b) => Row(
     children: [
-      heading(
-        'Learning centre',
-        'The local student extractor improves through approved examples, not unverified AI guesses.',
-      ),
-      const SizedBox(height: 22),
-      Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        children: [
-          SizedBox(
-            width: 250,
-            child: stat(
-              'Approved examples',
-              '${model.examples}',
-              Icons.school_outlined,
-            ),
-          ),
-          SizedBox(
-            width: 250,
-            child: stat(
-              'Learned labels',
-              '${model.labels.length}',
-              Icons.account_tree_outlined,
-            ),
-          ),
-          SizedBox(
-            width: 250,
-            child: stat(
-              'Retrievable layouts',
-              '${model.templates.length}',
-              Icons.hub_outlined,
-            ),
-          ),
-        ],
-      ),
-      const SizedBox(height: 18),
-      panel(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Student model · smart-pattern-1',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 19,
-                color: navy,
-              ),
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'Character-pattern encoder, cosine similarity retrieval and evidence-only field decoder. A new label mapping is used after at least two consistent verified examples. No historic invoice values are copied to a new document.',
-              style: TextStyle(height: 1.5, color: muted),
-            ),
-            const SizedBox(height: 18),
-            if (model.labels.isEmpty)
-              const Text(
-                'Approve two or more similar documents with learning enabled to start building patterns.',
-                style: TextStyle(color: teal),
-              ),
-            ...model.labels.entries.map(
-              (e) => ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(e.key),
-                subtitle: Text(
-                  e.value.entries
-                      .map((p) => '${p.key}: ${p.value} examples')
-                      .join(' · '),
-                ),
-                leading: const Icon(Icons.link, color: teal),
-              ),
-            ),
-            const Divider(),
-            const Text(
-              'Image processing feedback',
-              style: TextStyle(fontWeight: FontWeight.bold, color: navy),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              model.vision.isEmpty
-                  ? 'No verified image-quality profiles yet.'
-                  : jsonEncode(model.vision),
-              style: const TextStyle(color: muted),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 18),
-      panel(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Teacher AI routing',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: navy,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              connected
-                  ? 'Optional cloud teachers are routed by the backend using approved feedback and quota cooldowns.'
-                  : 'Local mode is active. Configure the Render backend to use eligible free cloud teachers.',
-              style: const TextStyle(color: muted, height: 1.5),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: () => setState(() => page = 3),
-              child: const Text('Connection settings'),
-            ),
-          ],
-        ),
-      ),
+      Expanded(child: a),
+      const SizedBox(width: 12),
+      Expanded(child: b),
     ],
   );
-  Widget settings() => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      heading(
-        'Settings',
-        'Configure an optional backend. By default, images and documents stay on this device.',
-      ),
-      const SizedBox(height: 20),
-      panel(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Backend connection',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: navy,
-              ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: apiCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Render backend URL',
-                hintText: 'https://your-backend.onrender.com',
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: tokenCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Supabase access token (session only)',
-              ),
-            ),
-            const SizedBox(height: 12),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: allowCloud,
-              onChanged: (v) => setState(() => allowCloud = v!),
-              title: const Text(
-                'Allow configured free AI providers to process OCR text',
-              ),
-              subtitle: const Text(
-                'Do not enable for sensitive documents unless you accept provider data handling.',
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 10,
+  Widget action(String text, IconData icon, VoidCallback fn) =>
+      FilledButton.icon(
+        onPressed: fn,
+        icon: Icon(icon, size: 19),
+        label: Text(text),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 49),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      );
+  bool persist(List<Map<String, dynamic>> next) {
+    if (!platform.save('se_records_v1', jsonEncode(next))) {
+      toast('Storage full. Changes were not saved.');
+      return false;
+    }
+    setState(() => records = next);
+    return true;
+  }
+
+  Map<String, dynamic> record(String name, Map<String, dynamic> f) => {
+    'id': DateTime.now().microsecondsSinceEpoch.toString(),
+    'saved': DateTime.now().toIso8601String(),
+    'name': name,
+    'fields': f,
+    'raw': '',
+    'learn': false,
+  };
+  Future<void> adjustment([Map<String, dynamic>? sale]) async {
+    String item = '', units = '', rate = '';
+    bool incoming = true;
+    final payment = sale != null;
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => AlertDialog(
+          title: Text(payment ? 'Receive payment' : 'Adjust stock'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                FilledButton(
-                  onPressed: () async {
-                    api = apiCtrl.text.trim();
-                    token = tokenCtrl.text.trim();
-                    if (Uri.tryParse(api)?.isAbsolute != true ||
-                        !api.startsWith('https://')) {
-                      toast('Enter an HTTPS backend URL.');
-                      return;
-                    }
-                    try {
-                      await request('health', method: 'GET');
-                      setState(() => connected = true);
-                      toast('Backend reachable.');
-                    } catch (_) {
-                      setState(() => connected = false);
-                      toast(
-                        'Could not connect. Local processing remains available.',
-                      );
-                    }
-                  },
-                  child: const Text('Test & connect'),
+                if (!payment) ...[
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: true, label: Text('Stock in')),
+                      ButtonSegment(value: false, label: Text('Stock out')),
+                    ],
+                    selected: {incoming},
+                    onSelectionChanged: (v) =>
+                        refresh(() => incoming = v.first),
+                  ),
+                  const SizedBox(height: 16),
+                  input('Product name', item, (v) => item = v.trim()),
+                ] else
+                  Text('Outstanding  ${moneyLabel(due(sale))}'),
+                const SizedBox(height: 12),
+                input(
+                  payment ? 'Amount received' : 'Quantity',
+                  units,
+                  (v) => refresh(() => units = v),
+                  numeric: true,
                 ),
-                OutlinedButton(
-                  onPressed: () => setState(() {
-                    connected = false;
-                    token = '';
-                    tokenCtrl.clear();
-                    allowCloud = false;
-                  }),
-                  child: const Text('Disconnect'),
-                ),
+                if (!payment)
+                  input(
+                    'Unit cost ($currency)',
+                    rate,
+                    (v) => refresh(() => rate = v),
+                    numeric: true,
+                  ),
+                if (!payment)
+                  Text(
+                    'Movement value  ${moneyLabel(((parseMoney(units) ?? 0) * cents(rate)).round())}',
+                  ),
               ],
             ),
-            const SizedBox(height: 12),
-            Text(
-              connected
-                  ? 'Backend reachable; authentication required for protected endpoints.'
-                  : 'Local mode active',
-              style: TextStyle(color: connected ? teal : muted),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final n = double.tryParse(units);
+                if (n == null || !n.isFinite || n <= 0 || n > 1e9)
+                  return toast('Enter a positive amount.');
+                if (payment) {
+                  final x = cents(units);
+                  if (x <= 0 || x > due(sale))
+                    return toast('Check the outstanding amount.');
+                  final f = {
+                    ...sale['fields'] as Map,
+                    'paid': cash(cents(value(sale, 'paid')) + x),
+                    'payments': [
+                      ...?sale['fields']['payments'] as List?,
+                      {
+                        'date': DateTime.now().toIso8601String(),
+                        'amount': cash(x),
+                      },
+                    ],
+                  };
+                  if (!persist([
+                    for (final d in records)
+                      if (d == sale)
+                        {...d, 'fields': Map<String, dynamic>.from(f)}
+                      else
+                        d,
+                  ]))
+                    return;
+                } else {
+                  if (item.isEmpty ||
+                      parseMoney(rate) == null ||
+                      cents(rate) < 0)
+                    return toast('Enter product and unit cost.');
+                  if (!incoming && n > (stock[item.toLowerCase()] ?? 0))
+                    return toast('Insufficient stock.');
+                  if (!persist([
+                    record(item, {
+                      'document_type': 'stock',
+                      'currency': currency,
+                      'stock_change': incoming ? 'in' : 'out',
+                      'items': [
+                        {
+                          'description': item,
+                          'quantity': units,
+                          'unit_price': cash(cents(rate)),
+                          'amount': cash((n * cents(rate)).round()),
+                        },
+                      ],
+                    }),
+                    ...records,
+                  ]))
+                    return;
+                }
+                Navigator.pop(ctx);
+              },
+              child: const Text('Save'),
             ),
           ],
         ),
       ),
-      const SizedBox(height: 18),
-      panel(
-        const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Privacy & storage',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: navy,
-              ),
-            ),
-            SizedBox(height: 10),
-            Text(
-              'Verified records and learned patterns are stored in this browser. Clearing browser storage removes them. Export JSON or PDF before clearing data. Native mobile and cloud deployment require additional setup.',
-              style: TextStyle(color: muted, height: 1.5),
-            ),
-          ],
-        ),
-      ),
-    ],
-  );
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, c) {
-      final wide = c.maxWidth >= 1000;
-      return Scaffold(
-        body: SafeArea(
-          child: Row(
+    );
+  }
+
+  Widget book(bool home) {
+    final total = sales.fold<int>(0, (s, d) => s + cents(value(d, 'total')));
+    final outstanding = sales.fold<int>(0, (s, d) => s + due(d));
+    final groups = <String, int>{};
+    for (final d in sales) {
+      final k = value(d, 'customer_name').toLowerCase();
+      groups[k] = (groups[k] ?? 0) + due(d);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: navy,
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (wide) sidebar(),
-              Expanded(
-                child: Column(
+              Row(
+                children: [
+                  Text(
+                    home ? 'Total sales' : 'To collect',
+                    style: const TextStyle(color: Colors.white70, fontSize: 16),
+                  ),
+                  const Spacer(),
+                  const Icon(
+                    Icons.trending_up_rounded,
+                    color: Color(0xffffad70),
+                    size: 32,
+                  ),
+                ],
+              ),
+              animated(
+                home ? total : outstanding,
+                color: Colors.white,
+                size: 39,
+              ),
+              const SizedBox(height: 20),
+              const Divider(color: Colors.white24),
+              const SizedBox(height: 12),
+              pair(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      color: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 15,
-                      ),
-                      child: Row(
-                        children: [
-                          if (!wide) ...[
-                            Image.asset(
-                              'assets/branding/app_logo.png',
-                              height: 30,
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          const Expanded(
-                            child: Text(
-                              'SmartExtract AI',
-                              style: TextStyle(
-                                color: navy,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 16,
-                              ),
-                            ),
-                          ),
-                          const Icon(Icons.circle, color: teal, size: 9),
-                          const SizedBox(width: 7),
-                          Text(
-                            connected ? 'Backend reachable' : 'Local workspace',
-                            style: const TextStyle(color: muted, fontSize: 12),
-                          ),
-                        ],
-                      ),
+                    const Text(
+                      'Received',
+                      style: TextStyle(color: Colors.white70),
                     ),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: EdgeInsets.all(wide ? 28 : 16),
-                        child: Align(
-                          alignment: Alignment.topCenter,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 1440),
-                            child: [scan, library, learning, settings][page](),
-                          ),
-                        ),
-                      ),
+                    animated(
+                      total - outstanding,
+                      color: const Color(0xff91e5bc),
+                      size: 20,
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Outstanding',
+                      style: TextStyle(color: Colors.white70),
+                    ),
+                    animated(
+                      outstanding,
+                      color: const Color(0xffffb985),
+                      size: 20,
                     ),
                   ],
                 ),
@@ -1855,31 +1656,458 @@ class _WorkspaceState extends State<Workspace> {
             ],
           ),
         ),
-        bottomNavigationBar: wide
-            ? null
-            : NavigationBar(
-                selectedIndex: page,
-                onDestinationSelected: (v) => setState(() => page = v),
-                destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.document_scanner_outlined),
-                    label: 'Scan',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.folder_outlined),
-                    label: 'Documents',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.psychology_outlined),
-                    label: 'Learning',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.settings_outlined),
-                    label: 'Settings',
-                  ),
-                ],
+        const SizedBox(height: 16),
+        pair(
+          action('New invoice', Icons.add, () => go(5)),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 49),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
               ),
-      );
-    },
+            ),
+            onPressed: () => go(1),
+            icon: const Icon(Icons.document_scanner_outlined),
+            label: const Text('Scan bill'),
+          ),
+        ),
+        if (home) ...[
+          titleLine('Quick access'),
+          pair(
+            panel(
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                onTap: () => go(3),
+                leading: const Icon(Icons.people_outline, color: teal),
+                title: Text('${groups.length}'),
+                subtitle: const Text('Customers'),
+              ),
+              padding: const EdgeInsets.all(10),
+            ),
+            panel(
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                onTap: () => go(4),
+                leading: const Icon(Icons.inventory_2_outlined, color: teal),
+                title: Text('${stock.length}'),
+                subtitle: const Text('Products'),
+              ),
+              padding: const EdgeInsets.all(10),
+            ),
+          ),
+        ],
+        titleLine(home ? 'Recent sales' : 'Customer balances'),
+        if (sales.isEmpty)
+          panel(
+            const Column(
+              children: [
+                Icon(Icons.receipt_long_outlined, size: 38, color: muted),
+                SizedBox(height: 10),
+                Text('Your first sale will appear here.'),
+              ],
+            ),
+          ),
+        for (final k in groups.keys)
+          if (!home)
+            ExpansionTile(
+              title: Text(k),
+              trailing: Text(moneyLabel(groups[k]!)),
+              children: [
+                for (final d in sales)
+                  if (value(d, 'customer_name').toLowerCase() == k) saleTile(d),
+              ],
+            ),
+        if (home)
+          for (final d in sales.take(6)) saleTile(d),
+      ],
+    );
+  }
+
+  List<Map<String, dynamic>> get unpaid =>
+      sales.where((d) => due(d) > 0).toList();
+  void alerts() => showModalBottomSheet(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(20),
+        children: [
+          titleLine('Payment reminders · $currency'),
+          if (unpaid.isEmpty) const Text('No payments outstanding.'),
+          for (final d in unpaid)
+            ListTile(
+              title: Text(value(d, 'customer_name')),
+              subtitle: Text(value(d, 'invoice_number')),
+              trailing: Text(moneyLabel(due(d))),
+              onTap: () {
+                Navigator.pop(ctx);
+                adjustment(d);
+              },
+            ),
+        ],
+      ),
+    ),
   );
+  Widget saleTile(Map<String, dynamic> d) {
+    final balance = due(d), received = cents(value(d, 'paid'));
+    final state = balance == 0
+        ? 'Paid'
+        : received == 0
+        ? 'Unpaid'
+        : 'Part-paid';
+    return Card(
+      color: Colors.white,
+      elevation: 0,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    value(d, 'customer_name'),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Text(
+                  state,
+                  style: TextStyle(
+                    color: balance == 0
+                        ? const Color(0xff137348)
+                        : const Color(0xffb43723),
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+            Text(
+              value(d, 'invoice_number'),
+              style: const TextStyle(color: muted, fontSize: 12),
+            ),
+            const SizedBox(height: 12),
+            Text('Total  ${moneyLabel(received + balance)}'),
+            Wrap(
+              spacing: 18,
+              children: [
+                Text('Paid  ${moneyLabel(received)}'),
+                Text('Due  ${moneyLabel(balance)}'),
+              ],
+            ),
+            Wrap(
+              children: [
+                TextButton(
+                  onPressed: () => detail(d),
+                  child: const Text('Details'),
+                ),
+                if (balance > 0)
+                  TextButton(
+                    onPressed: () => adjustment(d),
+                    child: const Text('Record payment'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget bill() {
+    final sub = cart.fold<int>(0, (s, r) => s + cents(r['amount']));
+    final base = sub - cents(discount);
+    final tax = (base * (parseMoney(taxPct) ?? 0) / 100).round();
+    final total = base + tax;
+    final q = double.tryParse(qty) ?? 0;
+    final line = q.isFinite && q.abs() < 1e9 ? (q * cents(price)).round() : 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        panel(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              input('Customer', customer, (v) => customer = v),
+              input('Product', product, (v) => product = v),
+              pair(
+                input('Quantity', qty, (v) => qty = v, numeric: true),
+                input('Unit price', price, (v) => price = v, numeric: true),
+              ),
+              pair(
+                animated(line, size: 21),
+                action('Add item', Icons.add, () {
+                  if (product.trim().isEmpty || q <= 0 || line <= 0)
+                    return toast('Check product, quantity and price.');
+                  setState(() {
+                    cart.add({
+                      'description': product.trim(),
+                      'quantity': qty,
+                      'unit_price': cash(cents(price)),
+                      'amount': cash(line),
+                    });
+                    product = '';
+                    qty = '1';
+                    price = '';
+                    editorVersion++;
+                  });
+                }),
+              ),
+              for (final r in cart)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(r['description']!),
+                  subtitle: Text(
+                    '${r["quantity"]} × ${r["unit_price"]} = ${r["amount"]}',
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(() => cart.remove(r)),
+                  ),
+                ),
+              const Divider(height: 32),
+              pair(
+                input('Discount', discount, (v) => discount = v, numeric: true),
+                input('Tax %', taxPct, (v) => taxPct = v, numeric: true),
+              ),
+              input('Received', paid, (v) => paid = v, numeric: true),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Deduct from stock'),
+                value: track,
+                onChanged: (v) => setState(() => track = v),
+              ),
+              Text('Subtotal  ${moneyLabel(sub)}     Tax  ${moneyLabel(tax)}'),
+              const SizedBox(height: 10),
+              const Text('Invoice total'),
+              animated(total),
+              Text('Balance  ${moneyLabel(total - cents(paid))}'),
+              const SizedBox(height: 16),
+              action('Approve sale', Icons.check, () {
+                if (customer.trim().isEmpty ||
+                    cart.isEmpty ||
+                    product.isNotEmpty ||
+                    price.isNotEmpty)
+                  return toast('Enter customer and add all items first.');
+                if ([discount, taxPct, paid].any(
+                      (v) =>
+                          v.isNotEmpty &&
+                          (parseMoney(v) == null || parseMoney(v)! < 0),
+                    ) ||
+                    base < 0 ||
+                    cents(paid) > total)
+                  return toast('Check discount, tax and payment.');
+                if (track) {
+                  final available = stock;
+                  for (final r in cart) {
+                    final k = r['description']!.toLowerCase();
+                    available[k] =
+                        (available[k] ?? 0) - double.parse(r['quantity']!);
+                    if (available[k]! < -0.000001)
+                      return toast('Insufficient stock for $k');
+                  }
+                }
+                final id = 'INV-${DateTime.now().millisecondsSinceEpoch}';
+                final f = structuredFields({
+                  'entry': 'sale',
+                  'document_type': 'invoice',
+                  'customer_name': customer.trim(),
+                  'invoice_number': id,
+                  'invoice_date': DateTime.now()
+                      .toIso8601String()
+                      .split('T')
+                      .first,
+                  'currency': currency,
+                  'items': cart,
+                  'subtotal': cash(sub),
+                  'discount': cash(cents(discount)),
+                  'tax': cash(tax),
+                  'total': cash(total),
+                  'paid': cash(cents(paid)),
+                  if (track) 'stock_change': 'out',
+                });
+                f['tax_rate'] = taxPct.isEmpty ? '0' : taxPct;
+                if (persist([record(id, f), ...records])) {
+                  cart.clear();
+                  customer = paid = '';
+                  discount = taxPct = '0';
+                  track = false;
+                  editorVersion++;
+                  go(0);
+                }
+              }),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget inventory() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      action('Adjust stock', Icons.add, () => adjustment()),
+      titleLine('On hand'),
+      if (stock.isEmpty)
+        panel(const Text('Add opening stock to start tracking products.')),
+      for (final e in stock.entries)
+        ListTile(
+          leading: const Icon(Icons.inventory_2_outlined, color: teal),
+          title: Text(e.key),
+          trailing: Text(fmtQty(double.parse(e.value.toStringAsFixed(6)))),
+        ),
+      titleLine('Stock movements'),
+      for (final d in records)
+        if (value(d, 'stock_change').isNotEmpty)
+          ListTile(
+            onTap: () => detail(d),
+            title: Text(d['name']),
+            subtitle: Text(d['saved'].toString().split('T').first),
+            trailing: Text(
+              value(d, 'stock_change') == 'in' ? 'Stock in' : 'Stock out',
+            ),
+          ),
+    ],
+  );
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width > 800;
+    final idx = page == 5 ? 2 : page;
+    return Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(
+        backgroundColor: bg,
+        title: const FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.layers_rounded, color: teal),
+              SizedBox(width: 8),
+              Text(
+                'SmartExtract',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -.6,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Payment reminders',
+            onPressed: alerts,
+            icon: Badge(
+              isLabelVisible: unpaid.isNotEmpty,
+              label: Text('${unpaid.length}'),
+              child: const Icon(Icons.notifications_none_rounded),
+            ),
+          ),
+          DropdownButton<String>(
+            value: currency,
+            underline: const SizedBox(),
+            items: [
+              for (final c in ['INR', 'USD', 'EUR', 'GBP'])
+                DropdownMenuItem(value: c, child: Text(c)),
+            ],
+            onChanged: (v) {
+              if (cart.isNotEmpty || price.isNotEmpty)
+                return toast('Finish the current sale first.');
+              setState(() => currency = v!);
+            },
+          ),
+          const SizedBox(width: 16),
+        ],
+      ),
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              height: 68,
+              backgroundColor: Colors.white,
+              indicatorColor: pale,
+              selectedIndex: idx,
+              onDestinationSelected: go,
+              destinations: [
+                for (int i = 0; i < 5; i++)
+                  NavigationDestination(
+                    icon: Icon(icons[i]),
+                    label: i == 0 ? 'Home' : names[i],
+                  ),
+              ],
+            ),
+      body: Row(
+        children: [
+          if (wide)
+            NavigationRail(
+              extended: true,
+              selectedIndex: idx,
+              onDestinationSelected: go,
+              indicatorColor: pale,
+              destinations: [
+                for (int i = 0; i < 5; i++)
+                  NavigationRailDestination(
+                    icon: Icon(icons[i]),
+                    label: Text(names[i]),
+                  ),
+              ],
+            ),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 260),
+              transitionBuilder: (c, a) => FadeTransition(
+                opacity: a,
+                child: SlideTransition(
+                  position: Tween(
+                    begin: const Offset(0, .025),
+                    end: Offset.zero,
+                  ).animate(a),
+                  child: c,
+                ),
+              ),
+              child: SingleChildScrollView(
+                key: ValueKey(page),
+                padding: EdgeInsets.all(wide ? 32 : 16),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: page == 1 ? 1150 : 790,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (page != 2)
+                          Row(
+                            children: [
+                              if (page == 5)
+                                IconButton(
+                                  onPressed: () => go(0),
+                                  icon: const Icon(Icons.arrow_back),
+                                ),
+                              titleLine(names[page]),
+                            ],
+                          ),
+                        switch (page) {
+                          0 => book(true),
+                          1 => scan(),
+                          2 => library(),
+                          3 => book(false),
+                          4 => inventory(),
+                          _ => KeyedSubtree(
+                            key: ValueKey(editorVersion),
+                            child: bill(),
+                          ),
+                        },
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
