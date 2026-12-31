@@ -142,6 +142,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   int editorVersion = 0;
   PatternModel get model => PatternModel(records);
   bool get mobilePlatform => !kIsWeb &&
+      !const bool.fromEnvironment('SMARTEXTRACT_DISABLE_NATIVE_AUTH') &&
       (defaultTargetPlatform == TargetPlatform.android ||
        defaultTargetPlatform == TargetPlatform.iOS);
   @override
