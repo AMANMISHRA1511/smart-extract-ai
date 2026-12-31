@@ -246,12 +246,12 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     final line = sourceLines[lineIndex];
     final nearbyHeaderText = sourceLines.skip(lineIndex).take(5).join(' ');
     final splitHeader = RegExp(
-      r'\\b(?:description|item|product|particulars)\\b',
+      r'\b(?:description|item|product|particulars)\b',
       caseSensitive: false,
     ).hasMatch(line) &&
-        RegExp(r'\\b(?:qty|quantity)\\b', caseSensitive: false)
+        RegExp(r'\b(?:qty|quantity)\b', caseSensitive: false)
             .hasMatch(nearbyHeaderText) &&
-        RegExp(r'\\b(?:unit\\s*price|rate|price|amount|total)\\b',
+        RegExp(r'\b(?:unit\s*price|rate|price|amount|total)\b',
                 caseSensitive: false)
             .hasMatch(nearbyHeaderText);
     if (header.hasMatch(line) || splitHeader) {
@@ -315,7 +315,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
   if (fallbackLines.length >= 2) {
     for (var start = 0; start < fallbackLines.length; start++) {
       for (var width = 2; width <= 5 && start + width <= fallbackLines.length; width++) {
-        final joined = fallbackLines.skip(start).take(width).join(' ').replaceAll(RegExp(r'\\s+'), ' ').trim();
+        final joined = fallbackLines.skip(start).take(width).join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
         final match = row.firstMatch(joined);
         if (match == null) continue;
         final q = double.tryParse(match.group(2)!);
