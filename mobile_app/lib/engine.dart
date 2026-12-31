@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'invoice.dart';
 
 Map<String, String> pairs(String text) {
   final result = <String, String>{};
@@ -21,7 +22,7 @@ Map<String, String> rules(String text, String language) {
     'output_language': 'en',
   };
   final low = text.toLowerCase();
-  if (low.contains('tax invoice') || low.contains('gstin')) {
+  if (low.contains('gstin')) {
     fields['document_type'] = 'gst_invoice';
   } else if (low.contains('invoice') ||
       low.contains('चालान') ||
@@ -78,6 +79,7 @@ Map<String, String> rules(String text, String language) {
           (l) =>
               l.trim().length > 3 &&
               l.trim().length < 100 &&
+              !l.trim().endsWith('?') &&
               !RegExp(
                 r'invoice|receipt|bill|date|gstin|:|\d{4}',
                 caseSensitive: false,
@@ -99,13 +101,12 @@ Map<String, String> rules(String text, String language) {
       if (n != null) fields[key] = n.toStringAsFixed(2);
     }
   }
+  extractInvoiceDetails(text, fields);
   return fields;
 }
 
-double? money(String v) => double.tryParse(
-  v.replaceAll(RegExp(r'INR|Rs\.?|₹|,|\s', caseSensitive: false), ''),
-);
-List<String> validate(Map<String, String> fields) {
+double? money(String v) => parseMoney(v);
+List<String> validate(Map<String, String> fields, {bool acknowledge = false}) {
   final errs = <String>[];
   if (!fields.entries.any(
     (e) =>
@@ -113,6 +114,8 @@ List<String> validate(Map<String, String> fields) {
           'document_type',
           'source_language',
           'output_language',
+          'items',
+          'ocr_review_note',
         ].contains(e.key) &&
         e.value.trim().isNotEmpty,
   ))
@@ -140,7 +143,8 @@ List<String> validate(Map<String, String> fields) {
           'sgst',
           'igst',
         ].fold<double>(0, (sum, k) => sum + (money(fields[k] ?? '') ?? 0));
-    if ((a + tax - (money(fields['discount'] ?? '') ?? 0) - b).abs() > .01)
+    if ((a + tax - (money(fields['discount'] ?? '') ?? 0) - b).abs() > .01 &&
+        !acknowledge)
       errs.add('Subtotal, taxes and discount do not match the total.');
   }
   if ((fields['gstin'] ?? '').isNotEmpty &&
@@ -148,6 +152,10 @@ List<String> validate(Map<String, String> fields) {
         r'^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$',
       ).hasMatch(fields['gstin']!.toUpperCase()))
     errs.add('GSTIN format is invalid.');
+  if ((fields['calculation_warning'] ?? '').isNotEmpty &&
+      !acknowledge &&
+      !errs.any((x) => x.contains('do not match')))
+    errs.add('Review the calculation warning and confirm the document.');
   return errs;
 }
 

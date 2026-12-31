@@ -121,6 +121,16 @@ def pdf(id:uuid.UUID,uid=Depends(owner)):
     b=io.BytesIO();styles=getSampleStyleSheet();body=[Paragraph("SmartExtract AI — Verified document",styles["Title"]),Spacer(1,12)]
     for k,v in d["fields"].items():
         if k=="raw_text" or k.startswith("_"):continue
+        if k=="items" and isinstance(v,list):
+            body.append(Paragraph("Invoice line items",styles["Heading2"]))
+            data=[["Description","Qty","Unit price","Printed total","Calculated"]]
+            for row in v:
+                if not isinstance(row,dict):continue
+                data.append([Paragraph(escape(str(row.get("description") or "Unspecified")),styles["BodyText"])]+[str(row.get(c) if row.get(c) not in (None,"") else "Review") for c in ("quantity","unit_price","amount","calculated_amount")])
+            table=Table(data,colWidths=[170,47,76,76,84],repeatRows=1)
+            table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#EAF0F5")),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("GRID",(0,0),(-1,-1),0.4,colors.lightgrey),("VALIGN",(0,0),(-1,-1),"TOP"),("ALIGN",(1,1),(-1,-1),"RIGHT")]))
+            body.extend([table,Spacer(1,12)])
+            continue
         val=json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else str(v or "")
         body.append(Paragraph(f"<b>{escape(k.replace('_',' ').title())}:</b> {escape(val)}",styles["BodyText"]))
     body.append(Spacer(1,12));body.append(Paragraph("Approved "+escape(d["approved_at"]),styles["Normal"]))

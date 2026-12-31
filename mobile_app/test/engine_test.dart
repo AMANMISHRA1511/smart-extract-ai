@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_extract_ai/engine.dart';
+import 'package:smart_extract_ai/invoice.dart';
 
 void main() {
   test('invoice amounts and tax validation', () {
@@ -12,6 +13,33 @@ void main() {
     expect(validate(f), isEmpty);
     f['total'] = '10';
     expect(validate(f), isNotEmpty);
+  });
+  test('invoice table, missing decimal and independent printed total', () {
+    final f = rules(r"""INVOICE
+Acme Stationery, Boston, MA
+Date 01/08/2026 Prepared for Example Academy
+Invoice No. A-42 Customer code: X-7
+Description Qty Unit Price Total
+Notebooks 3 $12.50 $37.50
+Pens 4 $315 $12.60
+TAX $5.01
+TOTAL $50.10""", 'eng');
+    expect(f['invoice_number'], 'A-42');
+    expect(f['invoice_date'], '01/08/2026');
+    expect(f['customer_name'], 'Example Academy');
+    expect(f['currency'], 'USD');
+    final items = parseItems(f['items']);
+    expect(items.length, 2);
+    expect(items[1]['unit_price'], '3.15');
+    expect(f['calculated_subtotal'], '50.10');
+    expect(f['total_quantity'], '7');
+    expect(f['tax_rate'], '10.00');
+    expect(f['calculated_grand_total'], '55.11');
+    expect(f['total'], '50.10');
+    expect(f['total_difference'], '5.01');
+    expect(validate(f), isNotEmpty);
+    expect(validate(f, acknowledge: true), isEmpty);
+    expect(structuredFields(f, acknowledged: true)['items'], isA<List>());
   });
   test('student uses new evidence, not earlier values', () {
     final recs = [

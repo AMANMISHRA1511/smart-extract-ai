@@ -37,6 +37,27 @@ class Workflow(unittest.TestCase):
   self.assertEqual(self.client.get(f"/api/v1/documents/{id}/pdf").content[:5],b"%PDF-")
   self.assertEqual(len(self.client.post("/api/v1/search",json={"query":"Bank transfer"}).json()),1)
   self.assertEqual(self.client.get("/api/v1/reports").json()["totals_by_currency"]["INR"],"4720.00")
+ def test_invoice_table_calculation_and_review(self):
+  from app.extractor import extract_rules
+  from app.models import validate, normalize
+  raw="INVOICE\nAcme Stationery, Boston, MA\nDate 01/08/2026 Prepared for Example Academy\nInvoice No. A-42 Customer code: X-7\nDescription Qty Unit Price Total\nNotebooks 3 $12.50 $37.50\nPens 4 $315 $12.60\nTAX $5.01\nTOTAL $50.10"
+  f=extract_rules(raw,"eng")
+  self.assertEqual(f["invoice_number"],"A-42")
+  self.assertEqual(f["invoice_date"],"01/08/2026")
+  self.assertEqual(f["customer_name"],"Example Academy")
+  self.assertEqual(f["currency"],"USD")
+  self.assertEqual(len(f["items"]),2)
+  self.assertEqual(f["items"][1]["unit_price"],"3.15")
+  self.assertEqual(f["calculated_subtotal"],"50.10")
+  self.assertEqual(f["total_quantity"],"7")
+  self.assertEqual(f["tax_rate"],"10.00")
+  self.assertEqual(f["calculated_grand_total"],"55.11")
+  self.assertEqual(f["total"],"50.10")
+  self.assertEqual(f["total_difference"],"5.01")
+  self.assertTrue(validate(f))
+  self.assertFalse(validate(normalize(dict(f,calculation_acknowledged=True))))
+  f["items"][0]["quantity"]="4"
+  self.assertEqual(normalize(f)["calculated_subtotal"],"62.60")
  def test_blurred_low_contrast(self):
   from PIL import Image,ImageFilter,ImageEnhance
   from io import BytesIO

@@ -1,6 +1,7 @@
 from PIL import Image, ImageOps, ImageFilter, ImageStat
 import io, subprocess, shutil, re, csv
 from .learning import preferred_variant
+from .extractor import extract_rules
 
 Image.MAX_IMAGE_PIXELS=30_000_000
 
@@ -58,6 +59,29 @@ def recognize(raw: bytes, language: str="eng",model=None):
         if candidate and rank>score:
             score=rank;best=candidate;winner=name
         if name==preferred and confidence>=90 and len(candidate)>80:break
+    # Tables are often missed on a full document scan because of small text and white space.
+    # A generic overlapping-band pass preserves row structure without vendor-specific coordinates.
+    initial=extract_rules(best,selected)
+    has_invoice_hint=bool(re.search(r"invoice|description|unit\s*price|tax|total",best,re.I))
+    if has_invoice_hint and (not initial.get("items") or len(initial["items"])<3 or initial.get("calculation_warning")):
+        src=ImageOps.exif_transpose(original).convert("L")
+        w,h=src.size;bands=[]
+        for lo,hi in ((.18,.60),(0,.42),(.36,.78),(.58,1)):
+            crop=src.crop((0,int(h*lo),w,int(h*hi)))
+            scale=min(3,3600/w)
+            if scale>1:crop=crop.resize((round(crop.width*scale),round(crop.height*scale)),Image.Resampling.LANCZOS)
+            candidate,confidence=run_ocr(crop,selected)
+            f=extract_rules(candidate,selected)
+            n=len(f.get("items",[]))
+            has_table=bool(re.search(r"(?:description|item|product|particulars).*?(?:qty|quantity|unit\s*price|rate|price|amount|total)",candidate,re.I))
+            if has_table:
+                rank=15*n+8*sum(k in f for k in ("total","tax","invoice_date","invoice_number"))+confidence/20
+                bands.append((rank,candidate))
+            if n>=3 and f.get("total") and f.get("tax"):break
+        if bands:
+            candidate=max(bands,key=lambda x:x[0])[1]
+            best=best+"\n"+candidate
+            winner=winner+"+table"
     if not best: warnings.append("No readable text found. Add the missing data manually.")
     if selected!=lang: warnings.append(f"Requested OCR pack unavailable; used {selected}.")
     return best,warnings,selected,quality,winner

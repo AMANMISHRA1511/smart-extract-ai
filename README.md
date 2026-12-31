@@ -3,6 +3,18 @@
 Flutter document processing workspace and a single FastAPI backend. Free local OCR and a
 tenant-scoped adaptive student extractor are the default. No paid API is called by default.
 
+## Invoice calculation and review
+
+Invoice extraction supports document identifiers, customer, currency, item descriptions,
+quantities, unit prices, printed line totals, tax, discount and printed invoice total.
+The app independently calculates each line, line-item subtotal, quantity, effective tax
+rate and grand total when sufficient evidence exists. It shows arithmetic discrepancies
+and missing OCR cells instead of silently replacing printed amounts, exposes structured
+editable line items and exports them as a JSON array and in the PDF. A user must review
+and acknowledge the original document before saving. Blurred OCR may still require manual
+correction. The server and browser use overlapping high-resolution OCR bands to help read
+small invoice tables.
+
 ## Run the Flutter web application
 
 Use Flutter 3.50 or newer (Dart 3.8+ package constraint). The browser build bundles Tesseract.js

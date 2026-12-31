@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'engine.dart';
+import 'invoice.dart';
 import 'platform_native.dart'
     if (dart.library.js_interop) 'platform_web.dart'
     as platform;
@@ -101,6 +102,7 @@ class _WorkspaceState extends State<Workspace> {
         rawCtrl.text = raw;
         language = m['language'] ?? 'eng';
         fields.addAll(Map<String, String>.from(m['fields'] ?? {}));
+        recalculate(fields);
         image = m['image'] ?? '';
         quality = m['quality'] ?? '';
         variant = m['variant'] ?? '';
@@ -339,6 +341,7 @@ class _WorkspaceState extends State<Workspace> {
         }
       }
     }
+    recalculate(result);
     if (translationWarnings.isNotEmpty)
       result['output_language'] = 'en (review translation)';
     if (!mounted) return;
@@ -360,11 +363,11 @@ class _WorkspaceState extends State<Workspace> {
         final d = await request(
           'documents/draft',
           body: {
-            'fields': fields,
+            'fields': structuredFields(fields),
             'raw_text': raw,
             'stage': 'PENDING_REVIEW',
             'provider': provider,
-            'proposed_fields': fields,
+            'proposed_fields': structuredFields(fields),
             'revision': revision,
           },
         );
@@ -417,6 +420,7 @@ class _WorkspaceState extends State<Workspace> {
               }
               setState(() {
                 fields[key] = b.text;
+                recalculate(fields);
                 confirm = false;
                 editorVersion++;
               });
@@ -434,7 +438,8 @@ class _WorkspaceState extends State<Workspace> {
 
   Future<void> approve() async {
     if (!confirm || busy) return;
-    final errors = validate(fields);
+    recalculate(fields);
+    final errors = validate(fields, acknowledge: confirm);
     if (errors.isNotEmpty) {
       toast(errors.first);
       return;
@@ -443,7 +448,7 @@ class _WorkspaceState extends State<Workspace> {
       'id': DateTime.now().microsecondsSinceEpoch.toString(),
       'name': fileName.isEmpty ? 'Manual document' : fileName,
       'saved': DateTime.now().toIso8601String(),
-      'fields': Map<String, String>.from(fields),
+      'fields': structuredFields(fields, acknowledged: confirm),
       'raw': raw,
       'learn': learn,
       'quality': quality,
@@ -467,7 +472,7 @@ class _WorkspaceState extends State<Workspace> {
         await request(
           'documents/$draftId/approve',
           body: {
-            'fields': fields,
+            'fields': doc['fields'],
             'raw_text': raw,
             'revision': revision,
             'confirm_review': true,
@@ -487,11 +492,15 @@ class _WorkspaceState extends State<Workspace> {
       d['fields'][k]?.toString() ?? '';
   void export(Map<String, dynamic> d, String type) {
     final name = 'smart-extract-${d['id']}';
+    final f = structuredFields(
+      Map<String, dynamic>.from(d['fields']),
+      acknowledged: d['fields']['calculation_acknowledged'] == true,
+    );
     if (type == 'PDF') {
       platform.pdf(jsonEncode(d['fields']), '$name.pdf');
     } else {
       platform.download(
-        const JsonEncoder.withIndent('  ').convert(d['fields']),
+        const JsonEncoder.withIndent('  ').convert(f),
         '$name.json',
         'application/json',
       );
@@ -1131,54 +1140,72 @@ class _WorkspaceState extends State<Workspace> {
             ],
           ),
           const SizedBox(height: 14),
-          ...fields.keys.toList().map(
-            (k) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      key: ValueKey('$editorVersion-$k'),
-                      initialValue: fields[k],
-                      decoration: InputDecoration(
-                        labelText: k.replaceAll('_', ' '),
+          if (fields.containsKey('items')) ...[
+            invoiceItemsEditor(),
+            const SizedBox(height: 16),
+          ],
+          ...fields.keys
+              .where(
+                (k) =>
+                    k != 'items' &&
+                    !derivedKeys.contains(k) &&
+                    k != 'ocr_review_note',
+              )
+              .toList()
+              .map(
+                (k) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          key: ValueKey('$editorVersion-$k'),
+                          initialValue: fields[k],
+                          decoration: InputDecoration(
+                            labelText: k.replaceAll('_', ' '),
+                          ),
+                          onChanged: (v) {
+                            fields[k] = v;
+                            recalculate(fields);
+                            confirm = false;
+                            checkpoint();
+                            setState(() {});
+                          },
+                        ),
                       ),
-                      onChanged: (v) {
-                        fields[k] = v;
-                        confirm = false;
-                        checkpoint();
-                        setState(() {});
-                      },
-                    ),
+                      if (![
+                        'document_type',
+                        'source_language',
+                        'output_language',
+                      ].contains(k))
+                        IconButton(
+                          tooltip: 'Remove field',
+                          onPressed: () => setState(() {
+                            fields.remove(k);
+                            recalculate(fields);
+                            confirm = false;
+                            checkpoint();
+                          }),
+                          icon: const Icon(
+                            Icons.remove_circle_outline,
+                            color: muted,
+                          ),
+                        ),
+                    ],
                   ),
-                  if (![
-                    'document_type',
-                    'source_language',
-                    'output_language',
-                  ].contains(k))
-                    IconButton(
-                      tooltip: 'Remove field',
-                      onPressed: () => setState(() {
-                        fields.remove(k);
-                        confirm = false;
-                        checkpoint();
-                      }),
-                      icon: const Icon(
-                        Icons.remove_circle_outline,
-                        color: muted,
-                      ),
-                    ),
-                ],
+                ),
               ),
-            ),
-          ),
+          if (fields.containsKey('items') || fields.containsKey('total')) ...[
+            invoiceSummary(),
+            const SizedBox(height: 16),
+          ],
           OutlinedButton.icon(
             onPressed: addField,
             icon: const Icon(Icons.add),
             label: const Text('Add missing field'),
           ),
           const SizedBox(height: 15),
-          if (validate(fields).isNotEmpty)
+          if (validate(fields, acknowledge: confirm).isNotEmpty)
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -1186,7 +1213,7 @@ class _WorkspaceState extends State<Workspace> {
                 borderRadius: BorderRadius.circular(9),
               ),
               child: Text(
-                validate(fields).join('\n'),
+                validate(fields, acknowledge: confirm).join('\n'),
                 style: const TextStyle(color: Color(0xff995718), fontSize: 12),
               ),
             ),
@@ -1219,7 +1246,10 @@ class _WorkspaceState extends State<Workspace> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: !confirm || busy || validate(fields).isNotEmpty
+              onPressed:
+                  !confirm ||
+                      busy ||
+                      validate(fields, acknowledge: confirm).isNotEmpty
                   ? null
                   : approve,
               icon: const Icon(Icons.verified_outlined),
@@ -1230,6 +1260,218 @@ class _WorkspaceState extends State<Workspace> {
       ],
     ),
   );
+  void setInvoiceItems(
+    List<Map<String, String>> items, {
+    bool rebuild = false,
+  }) {
+    fields['items'] = jsonEncode(items);
+    recalculate(fields);
+    confirm = false;
+    if (rebuild) editorVersion++;
+    checkpoint();
+    setState(() {});
+  }
+
+  Widget invoiceItemsEditor() {
+    final items = parseItems(fields['items']);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: const Color(0xffdce5ee)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Invoice line items',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: navy,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  items.add({
+                    'description': '',
+                    'quantity': '',
+                    'unit_price': '',
+                    'amount': '',
+                  });
+                  setInvoiceItems(items, rebuild: true);
+                },
+                icon: const Icon(Icons.add),
+                label: const Text('Add item'),
+              ),
+            ],
+          ),
+          if (items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'No reliable item rows yet. Add the missing items from the invoice.',
+                style: TextStyle(color: muted, fontSize: 12),
+              ),
+            ),
+          for (var i = 0; i < items.length; i++) ...[
+            const Divider(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    key: ValueKey('$editorVersion-item-$i-description'),
+                    initialValue: items[i]['description'],
+                    decoration: InputDecoration(
+                      labelText: 'Item ${i + 1} description',
+                    ),
+                    onChanged: (v) {
+                      items[i]['description'] = v;
+                      setInvoiceItems(items);
+                    },
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Remove item',
+                  onPressed: () {
+                    items.removeAt(i);
+                    setInvoiceItems(items, rebuild: true);
+                  },
+                  icon: const Icon(Icons.remove_circle_outline, color: muted),
+                ),
+              ],
+            ),
+            const SizedBox(height: 9),
+            for (final entry in {
+              'quantity': 'Quantity',
+              'unit_price': 'Unit price',
+              'amount': 'Printed line total',
+            }.entries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: TextFormField(
+                  key: ValueKey('$editorVersion-item-$i-${entry.key}'),
+                  initialValue: items[i][entry.key],
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(labelText: entry.value),
+                  onChanged: (v) {
+                    items[i][entry.key] = v;
+                    setInvoiceItems(items);
+                  },
+                ),
+              ),
+            Text(
+              'Calculated line total: ${items[i]['calculated_amount'] ?? '—'}',
+              style: const TextStyle(fontWeight: FontWeight.w700, color: teal),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget invoiceSummary() {
+    final currency = fields['currency'] ?? '';
+    String show(String k) => ((fields[k] ?? '').isEmpty
+        ? 'Not extracted'
+        : '$currency ${fields[k]}'.trim());
+    Widget amountRow(String label, String key, {bool bold = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: navy,
+                fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          ),
+          Text(
+            show(key),
+            style: TextStyle(
+              color: navy,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: pale,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Invoice calculation',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: navy,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (fields.containsKey('total_quantity'))
+            Text(
+              'Total quantity: ${fields['total_quantity']}',
+              style: const TextStyle(color: navy),
+            ),
+          if ((fields['subtotal'] ?? '').isNotEmpty)
+            amountRow('Printed subtotal', 'subtotal'),
+          amountRow('Calculated item subtotal', 'calculated_subtotal'),
+          amountRow('Tax', 'tax'),
+          if (fields.containsKey('tax_rate'))
+            Text(
+              'Effective tax rate: ${fields['tax_rate']}%',
+              style: const TextStyle(color: muted, fontSize: 12),
+            ),
+          if ((fields['discount'] ?? '').isNotEmpty)
+            amountRow('Discount', 'discount'),
+          const Divider(),
+          amountRow('Printed invoice total', 'total', bold: true),
+          amountRow(
+            'Calculated grand total',
+            'calculated_grand_total',
+            bold: true,
+          ),
+          if (fields.containsKey('total_difference'))
+            amountRow('Difference (calculated − printed)', 'total_difference'),
+          if ((fields['ocr_review_note'] ?? '').isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(
+                fields['ocr_review_note']!,
+                style: const TextStyle(color: Color(0xff995718), fontSize: 12),
+              ),
+            ),
+          if ((fields['calculation_warning'] ?? '').isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(
+                fields['calculation_warning']!,
+                style: const TextStyle(
+                  color: Color(0xff995718),
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget library() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
