@@ -1,0 +1,5 @@
+00:00 +0: loading /workspace/scratch/152a6d3dc87a/SmartExtractAI/mobile_app/test/engine_test.dart
+00:00 +0: invoice amounts and tax validation
+00:00 +1: student uses new evidence, not earlier values
+00:00 +2: consent and insufficient examples block patterns
+00:00 +3: All tests passed!

@@ -1,0 +1,76 @@
+import asyncio, json, os, tempfile, unittest, uuid
+from pathlib import Path
+from unittest.mock import patch
+import httpx
+from fastapi.testclient import TestClient
+from app.main import app
+from app.learning import train,decode,retrieve,preferred_variant
+from app.ai_router import route,COOLDOWN,HEALTH
+
+class Workflow(unittest.TestCase):
+ def setUp(self):
+  self.temp=tempfile.TemporaryDirectory()
+  self.env=patch.dict(os.environ,{"LOCAL_DB_PATH":self.temp.name+"/test.db","SUPABASE_URL":"","SUPABASE_SERVICE_ROLE_KEY":"","APP_ENV":"development","ALLOW_CLOUD_DOCUMENTS":"false"})
+  self.env.start();self.client=TestClient(app)
+ def tearDown(self):self.env.stop();self.temp.cleanup()
+ def approve(self,n,code,learn=True):
+  raw=f"Tax Invoice\nDispatch Ref: {code}\nVendor: Example Ltd\nInvoice No: INV-{n}\nTotal: INR 500.00"
+  fields={"document_type":"gst_invoice","dispatch_number":code,"vendor_name":"Example Ltd","invoice_number":f"INV-{n}","total":"500.00"}
+  d=self.client.post("/api/v1/documents/draft",json={"fields":fields,"raw_text":raw,"provider":"gemini","proposed_fields":{"dispatch_number":"wrong","vendor_name":"Example Ltd"}}).json()
+  r=self.client.post(f"/api/v1/documents/{d['id']}/approve",json={"fields":fields,"raw_text":raw,"learn_pattern":learn,"quality_bucket":"normal","ocr_variant":"enhanced","confirm_review":True})
+  self.assertEqual(r.status_code,200,r.text);return r.json()
+ def test_real_ocr_review_export(self):
+  p=Path(__file__).resolve().parents[2]/"mobile_app/assets/samples/invoice.png"
+  r=self.client.post("/api/v1/ocr",files={"file":("invoice.png",p.read_bytes(),"image/png")},data={"language":"eng"})
+  self.assertEqual(r.status_code,200,r.text);raw=r.json()["text"];self.assertIn("INV-1025",raw)
+  e=self.client.post("/api/v1/extract",json={"text":raw,"language":"eng"}).json();f=e["fields"]
+  self.assertEqual(f["total"],"4720.00");self.assertEqual(f["gstin"],"27ABCDE1234F1Z5")
+  d=self.client.post("/api/v1/documents/draft",json={"fields":f,"raw_text":raw}).json();id=d["id"]
+  self.assertEqual(self.client.get("/api/v1/documents").json(),[])
+  self.assertEqual(self.client.post(f"/api/v1/documents/{id}/approve",json={"fields":f}).status_code,400)
+  bad=dict(f,total="1");self.assertEqual(self.client.post(f"/api/v1/documents/{id}/approve",json={"fields":bad,"confirm_review":True}).status_code,422)
+  f["payment_method"]="Bank transfer"
+  body={"fields":f,"raw_text":raw,"confirm_review":True}
+  self.assertEqual(self.client.post(f"/api/v1/documents/{id}/approve",json=body).status_code,200)
+  self.assertEqual(self.client.post(f"/api/v1/documents/{id}/approve",json=body).status_code,200)
+  self.assertEqual(len(self.client.get("/api/v1/documents").json()),1)
+  self.assertEqual(self.client.get(f"/api/v1/documents/{id}/pdf").content[:5],b"%PDF-")
+  self.assertEqual(len(self.client.post("/api/v1/search",json={"query":"Bank transfer"}).json()),1)
+  self.assertEqual(self.client.get("/api/v1/reports").json()["totals_by_currency"]["INR"],"4720.00")
+ def test_blurred_low_contrast(self):
+  from PIL import Image,ImageFilter,ImageEnhance
+  from io import BytesIO
+  p=Path(__file__).resolve().parents[2]/"mobile_app/assets/samples/invoice.png"
+  im=ImageEnhance.Contrast(Image.open(p).filter(ImageFilter.GaussianBlur(1.8))).enhance(.42)
+  b=BytesIO();im.save(b,format="PNG")
+  r=self.client.post("/api/v1/ocr",files={"file":("blur.png",b.getvalue(),"image/png")},data={"language":"eng"})
+  self.assertEqual(r.status_code,200,r.text)
+  e=self.client.post("/api/v1/extract",json={"text":r.json()["text"]}).json()
+  self.assertEqual(e["fields"]["total"],"4720.00")
+ def test_rag_student_learns_new_value_only(self):
+  self.approve(1,"A-123");self.approve(2,"B-456")
+  raw="Tax Invoice\nDispatch Ref: C-789\nVendor: Example Ltd\nInvoice No: INV-3"
+  r=self.client.post("/api/v1/extract",json={"text":raw}).json()
+  self.assertEqual(r["fields"]["dispatch_number"],"C-789");self.assertGreater(r["retrieved_templates"],0)
+  self.assertEqual(r["learned_suggestions"][0]["field"],"dispatch_number")
+  self.assertNotIn("A-123",json.dumps(r["fields"]))
+  model=self.client.get("/api/v1/learning").json();self.assertEqual(model["approved_training_examples"],2)
+  self.assertEqual(model["provider_quality"]["gemini"],{"accepted":2,"compared":4})
+  self.assertEqual(preferred_variant(train(self.client.get("/api/v1/documents").json()),"normal"),"enhanced")
+ def test_no_learning_without_consent(self):
+  self.approve(1,"A-123",False);self.approve(2,"B-456",False)
+  r=self.client.post("/api/v1/extract",json={"text":"Dispatch Ref: C-789"}).json()
+  self.assertNotIn("dispatch_number",r["fields"])
+ def test_quota_fallback(self):
+  COOLDOWN.clear();HEALTH.clear()
+  def handler(req):
+   if "googleapis" in str(req.url):return httpx.Response(429,headers={"Retry-After":"60"})
+   return httpx.Response(200,json={"choices":[{"message":{"content":'{"vendor_name":"Example","document_type":"invoice"}'}}]})
+  factory=lambda **kwargs:httpx.AsyncClient(transport=httpx.MockTransport(handler),**kwargs)
+  with patch.dict(os.environ,{"VERIFIED_FREE_PROVIDERS":"gemini,groq","ALLOW_CLOUD_DOCUMENTS":"true","GEMINI_API_KEY":"test","GEMINI_FREE_MODEL":"test-model","GROQ_API_KEY":"test","GROQ_FREE_MODEL":"test-model"}):
+   f,p,trail=asyncio.run(route("Vendor: Example",allow_cloud=True,client_factory=factory))
+   self.assertEqual(p,"groq");self.assertEqual(trail,["gemini: quota"]);self.assertEqual(HEALTH["gemini"]["quota"],1)
+  COOLDOWN.clear();HEALTH.clear()
+ def test_approval_conflict(self):
+  d=self.approve(1,"AA");self.assertEqual(self.client.post(f"/api/v1/documents/{d['id']}/approve",json={"fields":{"document_type":"invoice","vendor_name":"Different"},"confirm_review":True}).status_code,409)
+if __name__=="__main__":unittest.main()

@@ -1,0 +1,12 @@
+.env
+**/.env
+**/.dart_tool/
+**/build/
+**/__pycache__/
+**/*.pyc
+**/data/
+**/.idea/
+**/.flutter-plugins*
+**/android/.gradle/
+*.apk
+*.aab

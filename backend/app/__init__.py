@@ -1,0 +1,1 @@
+"""SmartExtract AI API."""

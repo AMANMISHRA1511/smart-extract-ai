@@ -1,0 +1,114 @@
+package com.smartextract.smart_extract_ai
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.provider.OpenableColumns
+import android.util.Base64
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+
+class MainActivity : FlutterActivity() {
+    private var pending: MethodChannel.Result? = null
+    private var pendingExport: ByteArray? = null
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "smart_extract/native").setMethodCallHandler { call, result ->
+            try {
+                when(call.method) {
+                    "pick" -> {
+                        if(pending!=null){result.error("BUSY","Another file operation is active",null);return@setMethodCallHandler}
+                        pending=result
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 100)
+                    }
+                    "ocr" -> recognize(call.argument<String>("data")!!,call.argument<String>("language") ?: "eng",call.argument<String>("preferred") ?: "",result)
+                    "translate" -> translate(call.argument<String>("text") ?: "",call.argument<String>("language") ?: "en",result)
+                    "download" -> export(call.argument<String>("name") ?: "document.json",call.argument<String>("type") ?: "application/json", (call.argument<String>("data") ?: "").toByteArray(Charsets.UTF_8),result)
+                    "pdf" -> export(call.argument<String>("name") ?: "document.pdf","application/pdf",pdf(call.argument<Map<String,Any?>>("data") ?: emptyMap()),result)
+                    else -> result.notImplemented()
+                }
+            } catch(e:Exception){result.error("NATIVE_ERROR",e.message,null)}
+        }
+    }
+    private fun export(name:String,type:String,bytes:ByteArray,result:MethodChannel.Result) {
+        if(pending!=null){result.error("BUSY","Another file operation is active",null);return}
+        pending=result;pendingExport=bytes
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType(type).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,name),101)
+    }
+    @Deprecated("Activity result callback")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode!=100 && requestCode!=101)return
+        val result=pending ?: return
+        pending=null
+        val uri=data?.data
+        if(resultCode!=Activity.RESULT_OK || uri==null){pendingExport=null;result.success("");return}
+        try {
+            if(requestCode==101){
+                contentResolver.openOutputStream(uri)?.use { it.write(pendingExport ?: ByteArray(0)) }
+                pendingExport=null;result.success("saved");return
+            }
+            val bytes=contentResolver.openInputStream(uri)?.use { val output=ByteArrayOutputStream();val buffer=ByteArray(8192);while(output.size()<=12000000){val n=it.read(buffer);if(n<0)break;output.write(buffer,0,n)};output.toByteArray() } ?: ByteArray(0)
+            if(bytes.size>12000000){result.success(JSONObject().put("error","Maximum image size is 12 MB.").toString());return}
+            var name="document.jpg"
+            contentResolver.query(uri,null,null,null,null)?.use { c -> if(c.moveToFirst()){val i=c.getColumnIndex(OpenableColumns.DISPLAY_NAME);if(i>=0)name=c.getString(i)} }
+            val mime=contentResolver.getType(uri) ?: "image/jpeg"
+            result.success(JSONObject().put("name",name).put("image","data:"+mime+";base64,"+Base64.encodeToString(bytes,Base64.NO_WRAP)).toString())
+        } catch(e:Exception){result.error("FILE_ERROR",e.message,null)}
+    }
+    private fun recognize(data:String,language:String,preferred:String,result:MethodChannel.Result){
+        val bytes=Base64.decode(data.substringAfter(","),Base64.DEFAULT)
+        val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+        if(bounds.outWidth<1 || bounds.outHeight<1){result.error("IMAGE","Invalid image",null);return}
+        val opts=BitmapFactory.Options().apply{inSampleSize=1;while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>2800)inSampleSize*=2}
+        val bmp=BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts) ?: run{result.error("IMAGE","Invalid image",null);return}
+        val enhanced=Bitmap.createBitmap(bmp.width,bmp.height,Bitmap.Config.ARGB_8888)
+        val matrix=ColorMatrix().apply{setSaturation(0f);postConcat(ColorMatrix(floatArrayOf(1.4f,0f,0f,0f,-42f,0f,1.4f,0f,0f,-42f,0f,0f,1.4f,0f,-42f,0f,0f,0f,1f,0f)))}
+        Canvas(enhanced).drawBitmap(bmp,0f,0f,Paint().apply{colorFilter=ColorMatrixColorFilter(matrix)})
+        val recognizer=if(language.contains("hin")||language.contains("mar")) TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build()) else TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val first=if(preferred=="enhanced") enhanced else bmp
+        val second=if(first===enhanced)bmp else enhanced
+        recognizer.process(InputImage.fromBitmap(first,0)).addOnSuccessListener { a ->
+            recognizer.process(InputImage.fromBitmap(second,0)).addOnSuccessListener { b ->
+                val chooseFirst=a.text.count{it.isLetterOrDigit()}>=b.text.count{it.isLetterOrDigit()}
+                val chosen=if(chooseFirst) a else b
+                val variant=if((chooseFirst && first===enhanced)||(!chooseFirst && second===enhanced))"enhanced" else "original"
+                result.success(JSONObject().put("text",chosen.text).put("quality","normal").put("variant",variant).toString());recognizer.close()
+            }.addOnFailureListener { result.success(JSONObject().put("text",a.text).put("quality","normal").put("variant",if(first===enhanced)"enhanced" else "original").toString());recognizer.close() }
+        }.addOnFailureListener { e -> result.error("OCR",e.message,null);recognizer.close() }
+    }
+    private fun translate(text:String,source:String,result:MethodChannel.Result){
+        if(source=="en"){result.success(text);return}
+        val lang=TranslateLanguage.fromLanguageTag(source)
+        if(lang==null){result.error("LANGUAGE","Language unavailable",null);return}
+        val t=Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(lang).setTargetLanguage(TranslateLanguage.ENGLISH).build())
+        t.downloadModelIfNeeded().addOnSuccessListener {
+            t.translate(text).addOnSuccessListener { result.success(it);t.close() }.addOnFailureListener { e->result.error("TRANSLATION",e.message,null);t.close() }
+        }.addOnFailureListener { e->result.error("TRANSLATION",e.message,null);t.close() }
+    }
+    private fun pdf(fields:Map<String,Any?>):ByteArray{
+        val doc=PdfDocument();val paint=Paint().apply{textSize=13f;isAntiAlias=true}
+        val lines=mutableListOf("SmartExtract AI - Verified document","")
+        fields.filterKeys{!it.startsWith("_")&&it!="raw_text"}.forEach{(k,v)->lines.addAll((k.replace('_',' ')+": "+v.toString()).chunked(72))}
+        lines.chunked(43).forEachIndexed { i, page ->
+            val p=doc.startPage(PdfDocument.PageInfo.Builder(595,842,i+1).create());page.forEachIndexed{j,l->p.canvas.drawText(l,40f,45f+j*17f,paint)};doc.finishPage(p)
+        }
+        val out=ByteArrayOutputStream();doc.writeTo(out);doc.close();return out.toByteArray()
+    }
+}
