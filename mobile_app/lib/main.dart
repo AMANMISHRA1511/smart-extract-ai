@@ -816,7 +816,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               .timeout(const Duration(seconds: 40));
     }
     var response = await send();
-    if (response.statusCode == 401 && googleIdToken.isNotEmpty) {
+    if (response.statusCode == 401 && nativeSignedIn) {
       await _refreshGoogleCloudSession();
       if (token.isNotEmpty) response = await send();
     }
