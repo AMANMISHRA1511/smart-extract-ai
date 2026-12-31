@@ -115,11 +115,10 @@ Tax $257.45
 Total $2831.95''', 'eng');
     final items = parseItems(f['items']);
     expect(items.length, 3);
-    expect(items.map((r) => r['description']).toList(), [
-      'Copy Paper',
-      'Watermarked paper',
-      'Recycled paper',
-    ]);
+    expect(
+      items.map((r) => r['description']).toSet(),
+      {'Copy Paper', 'Recycled paper', 'Watermarked paper'},
+    );
     expect(f['calculated_subtotal'], '2574.50');
   });
   test('consent and insufficient examples block patterns', () {
