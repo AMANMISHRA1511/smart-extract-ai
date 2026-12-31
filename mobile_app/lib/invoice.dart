@@ -112,6 +112,33 @@ bool reconcileScan(
   return uncertain.isNotEmpty || target != result.last;
 }
 
+Map<String, String> mergeExtractionFields(
+  Map<String, String> local,
+  Map<String, dynamic> remote,
+) {
+  final merged = Map<String, String>.from(local);
+  for (final entry in remote.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    if (value == null) continue;
+    if (value is String && value.trim().isEmpty) continue;
+    if ((value is List || value is Map) && value.isEmpty) continue;
+    if (key == 'document_type' &&
+        value == 'general_document' &&
+        ['invoice', 'gst_invoice', 'receipt'].contains(merged[key])) {
+      continue;
+    }
+    if (key == 'items' && value is List) {
+      final localCount = parseItems(merged[key]).length;
+      if (value.length < localCount) continue;
+    }
+    merged[key] = value is List || value is Map
+        ? jsonEncode(value)
+        : value.toString();
+  }
+  return merged;
+}
+
 void extractInvoiceDetails(String text, Map<String, String> f) {
   String? first(String p) => RegExp(
     p,
