@@ -21,6 +21,24 @@ const navy = Color(0xff242520),
     bg = Color(0xfff8f6f1);
 void main() => runApp(const SmartExtractApp());
 
+class ApiRequestFailure implements Exception {
+  const ApiRequestFailure(this.statusCode, this.detail);
+  final int statusCode;
+  final String detail;
+}
+
+String cloudFailureMessage(Object error) {
+  if (error is ApiRequestFailure) {
+    if (error.statusCode == 401) {
+      return 'Google session expired or rejected. Sign out, sign in again, then retry.';
+    }
+    if (error.statusCode == 503) return 'Cloud authentication is not configured.';
+    return 'Cloud API returned ${error.statusCode}${error.detail.isEmpty ? '' : ': ${error.detail}'}';
+  }
+  if (error is TimeoutException) return 'Cloud request timed out. Retry when the connection is stable.';
+  return 'Could not reach the cloud API. Check internet access and retry.';
+}
+
 class SmartExtractApp extends StatelessWidget {
   const SmartExtractApp({super.key});
   @override
@@ -402,8 +420,14 @@ class _WorkspaceState extends State<Workspace> {
                 ? http.get(u, headers: headers)
                 : http.post(u, headers: headers, body: jsonEncode(body)))
             .timeout(const Duration(seconds: 40));
-    if (response.statusCode >= 400)
-      throw Exception('Backend returned ${response.statusCode}');
+    if (response.statusCode >= 400) {
+      String detail = '';
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map) detail = (decoded['detail'] ?? '').toString();
+      } catch (_) {}
+      throw ApiRequestFailure(response.statusCode, detail);
+    }
     return Map<String, dynamic>.from(jsonDecode(response.body));
   }
 
@@ -522,8 +546,8 @@ class _WorkspaceState extends State<Workspace> {
         provider = r['provider']?.toString() ?? provider;
         retrieved = r['retrieved_templates'] ?? retrieved;
         learned = (r['learned_suggestions'] as List?)?.length ?? learned;
-      } catch (_) {
-        status = 'Cloud unavailable — continued locally.';
+      } catch (e) {
+        status = cloudFailureMessage(e);
       }
     }
     final translationWarnings = <String>[];
@@ -576,6 +600,8 @@ class _WorkspaceState extends State<Workspace> {
           ? 'No OCR text found — enter fields manually.'
           : translationWarnings.isNotEmpty
           ? translationWarnings.first
+          : status.startsWith('Cloud ')
+          ? '$status Local extraction is ready; review it before saving.'
           : 'Extraction complete. Review all values before saving.';
     });
     checkpoint();
@@ -593,10 +619,8 @@ class _WorkspaceState extends State<Workspace> {
           },
         );
         draftId = d['id']?.toString() ?? '';
-      } catch (_) {
-        toast(
-          'Draft remains safely on this device; cloud connection unavailable.',
-        );
+      } catch (e) {
+        toast('Saved locally. Cloud draft failed: ${cloudFailureMessage(e)}');
       }
     }
   }
