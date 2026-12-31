@@ -1,0 +1,109 @@
+# SmartExtract AI
+
+Flutter document processing workspace and a single FastAPI backend. Free local OCR and a
+tenant-scoped adaptive student extractor are the default. No paid API is called by default.
+
+## Run the Flutter web application
+
+Use Flutter 3.50 or newer (Dart 3.8+ package constraint). The browser build bundles Tesseract.js
+OCR weights for English, Hindi and Marathi, and processes images inside the browser.
+```
+cd mobile_app
+flutter pub get
+flutter run -d chrome
+# production static build
+flutter build web --release --no-web-resources-cdn
+```
+
+Use "Try sample invoice", then "Enhance & extract". Check the values, edit or add fields,
+optionally opt in to learning, confirm review, and save. Verified records remain on the device;
+PDF and JSON exports are available. Local browser data is eraseable and storage-limited.
+
+Android application source includes a native document picker, bundled ML Kit Latin/Devanagari
+OCR, contrast enhancement, on-demand translation support, and native PDF/JSON export.
+Build with Android Studio/SDK and Flutter: `flutter build apk --debug`. Native Android code was
+not compiled/device-tested in this environment. iOS is a generated scaffold; it still requires
+an implementation of the native method channel and device testing.
+
+## One backend
+
+Python 3.12 and Tesseract 5 with language packs. On Linux/Windows install Tesseract and
+ensure the tesseract executable is in PATH. Docker installs OCR languages.
+```
+cd backend
+python -m venv .venv
+# Windows: .venv\Scripts\activate  | Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python -m uvicorn app.main:app --reload
+```
+Use `http://127.0.0.1:8000/docs` for API testing. Development SQLite is not an internet-ready
+multi-user deployment. Production requires configuration as described below.
+
+## Single Render + Supabase deployment
+
+1. Create your free Supabase project. In SQL Editor, apply `supabase/migrations/001_schema.sql`.
+2. Create a Render Docker web service using this GitHub repository and `render.yaml`.
+3. Add SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY to Render environment.
+   **Never** place the service-role key in Flutter or GitHub. Set CORS_ORIGINS to your exact web
+   origin(s), not a wildcard. Keep APP_ENV=production. Use Supabase Auth to create sessions.
+4. The Flutter Settings screen accepts the HTTPS backend URL and a short-lived Supabase
+   access token for a protected connection. Token lives in memory. A production in-app
+   registration/login and token-refresh UX is still necessary.
+5. Cloud teachers are disabled by default. Configure only models/accounts that currently
+   qualify for no-billing usage and acceptable retention; use the backend.env.example variable
+   names (actual file: backend/.env.example). Models/providers change. Gemini, Groq,
+   Cloudflare Workers AI and OpenRouter adapters are provided. For OpenRouter, the model must
+   be explicitly free. Add allowed names in VERIFIED_FREE_PROVIDERS and ALLOW_CLOUD_DOCUMENTS=true
+   only after checking account status. Enable the per-document Flutter consent as well.
+
+The free-only router observes success, quota, errors and review quality. No API request is
+made when the provider is unconfigured or in cooldown. A failure returns to local rules and
+RAG. No service or free quota guarantees unlimited availability. Local processing avoids a
+backend cold start. Production Render and Supabase were not deployed or live-tested here.
+
+## Adaptive model architecture
+
+```
+Image -> quality features -> preprocessing candidates -> OCR
+  -> label encoder + nearest approved layout retrieval
+  -> optionally configured free teacher model with retrieved hints
+  -> evidence-only adaptive student decoder -> validation -> manual review -> verified JSON
+  -> approved opt-in examples -> label/vision/provider feedback -> next extraction
+```
+
+The custom **smart-pattern-1** student is a light trainable pattern system, not a newly
+pretrained neural LLM. Its browser and Python implementations use local hashed character
+vectors, cosine similarity and repeat-supported label mappings. Approved data remains
+owner-scoped. At least two consistent examples support a new mapping, and values must come
+from the new OCR text. The backend's Supabase schema supports pgvector retrieval with a
+local fallback, but cloud SQL execution has not been exercised here. Optional local LoRA
+training and approved-data export scripts are under training/. Fine-tuning requires compute
+and a compatible pretrained model; it is not automatically deployed.
+Indian language packs are bundled; Indian cloud AI services are not represented as unlimited
+or integrated without verified credentials and terms. Translation relies on on-device browser
+or Android model availability (downloads may be needed); untranslatable fields stay for manual
+review. Browser PDF is ASCII oriented; JSON preserves Unicode. Very blurry or missing pixels
+cannot be recovered reliably, and OCR accuracy is not guaranteed for every document.
+
+## Tests
+```
+cd backend
+python -m unittest discover -s tests -v
+cd ../mobile_app
+flutter test
+```
+See docs/backend-test-results.txt, docs/flutter-test-results.txt and docs/verification.md.
+The browser workflow was manually verified with a synthetic invoice. No external paid provider,
+production database, native device or neural training run was tested.
+
+## Project structure
+
+- mobile_app/lib: Flutter UI, adaptive engine and platform bridges
+- mobile_app/web: local browser OCR and PDF/JSON export
+- mobile_app/android: native Android bridge and Flutter project
+- mobile_app/ios: iOS scaffold
+- backend/app: FastAPI, image enhancement/OCR, AI router, rules, adaptive RAG, storage
+- backend/tests: real OCR and use-case/API tests
+- supabase/migrations: PostgreSQL JSONB, RLS, pgvector, transactional approval
+- training: verified dataset export and experimental LoRA student fine-tuning
+- docs: architecture and verification notes
