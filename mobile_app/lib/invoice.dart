@@ -268,9 +268,9 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     }
     if (!table && !(RegExp(r'[$₹€£]').hasMatch(line) && row.hasMatch(line)))
       continue;
-    if (table) tableLines.add(line);
     final match = row.firstMatch(line), m = match ?? partial.firstMatch(line);
     if (m == null) {
+      if (table) tableLines.add(line);
       if (RegExp(r'\d.*[$₹€£]|[$₹€£].*\d').hasMatch(line)) incomplete = true;
       continue;
     }
@@ -311,7 +311,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
   // ML Kit sometimes returns each table cell as its own text line. When
   // the normal one-line parser found nothing, join short sliding windows from
   // the detected table and retry the same strict 4-column row pattern.
-  final fallbackLines = tableLines.isNotEmpty ? tableLines : sourceLines;
+  final fallbackLines = tableLines;
   if (fallbackLines.length >= 2) {
     for (var start = 0; start < fallbackLines.length; start++) {
       for (var width = 2; width <= 5 && start + width <= fallbackLines.length; width++) {
