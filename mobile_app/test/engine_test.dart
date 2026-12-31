@@ -3,6 +3,24 @@ import 'package:smart_extract_ai/engine.dart';
 import 'package:smart_extract_ai/invoice.dart';
 
 void main() {
+  test('empty cloud extraction cannot erase local invoice rows', () {
+    final local = <String, String>{
+      'document_type': 'invoice',
+      'items': '[{"description":"Copy Paper","quantity":"30","unit_price":"37.06","amount":"1111.80"}]',
+      'total': '2831.95',
+    };
+    final merged = mergeExtractionFields(local, {
+      'document_type': 'general_document',
+      'items': <dynamic>[],
+      'total': '',
+      'vendor_name': 'Dunder Mifflin',
+    });
+    expect(parseItems(merged['items']).single['description'], 'Copy Paper');
+    expect(merged['total'], '2831.95');
+    expect(merged['document_type'], 'invoice');
+    expect(merged['vendor_name'], 'Dunder Mifflin');
+  });
+
   test('lost decimals require one exact invoice reconciliation', () {
     final f = rules(r"""Invoice
 Description Qty Unit Price Total
