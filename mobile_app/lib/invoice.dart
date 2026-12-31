@@ -309,6 +309,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
   // the normal one-line parser found nothing, join short sliding windows from
   // the detected table and retry the same strict 4-column row pattern.
   final fallbackLines = tableLines.isNotEmpty ? tableLines : sourceLines;
+  final canAddRecoveredRows = rows.isEmpty;
   if (fallbackLines.length >= 2) {
     for (var start = 0; start < fallbackLines.length; start++) {
       for (var width = 2; width <= 5 && start + width <= fallbackLines.length; width++) {
@@ -337,7 +338,9 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
             existing['quantity'] == candidate['quantity'] &&
             existing['amount'] == candidate['amount']);
         if (duplicateIndex < 0) {
-          rows.add(candidate);
+          // Avoid manufacturing extra rows by joining adjacent invoice lines.
+          // Recovery adds rows only when the standard parser found none.
+          if (canAddRecoveredRows) rows.add(candidate);
         } else if ((rows[duplicateIndex]['unit_price'] ?? '').isEmpty &&
             (candidate['unit_price'] ?? '').isNotEmpty) {
           rows[duplicateIndex] = candidate;
