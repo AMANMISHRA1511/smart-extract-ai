@@ -163,24 +163,69 @@ class MainActivity : FlutterFragmentActivity() {
     }
     private fun recognize(data:String,language:String,preferred:String,result:MethodChannel.Result){
         val bytes=Base64.decode(data.substringAfter(","),Base64.DEFAULT)
-        val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+        val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+        BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
         if(bounds.outWidth<1 || bounds.outHeight<1){result.error("IMAGE","Invalid image",null);return}
-        val opts=BitmapFactory.Options().apply{inSampleSize=1;while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>2800)inSampleSize*=2}
+        val opts=BitmapFactory.Options().apply{inSampleSize=1;while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>2400)inSampleSize*=2}
         val bmp=BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts) ?: run{result.error("IMAGE","Invalid image",null);return}
-        val enhanced=Bitmap.createBitmap(bmp.width,bmp.height,Bitmap.Config.ARGB_8888)
-        val matrix=ColorMatrix().apply{setSaturation(0f);postConcat(ColorMatrix(floatArrayOf(1.4f,0f,0f,0f,-42f,0f,1.4f,0f,0f,-42f,0f,0f,1.4f,0f,-42f,0f,0f,0f,1f,0f)))}
-        Canvas(enhanced).drawBitmap(bmp,0f,0f,Paint().apply{colorFilter=ColorMatrixColorFilter(matrix)})
+        val enhanced=if(preferred=="enhanced") {
+            Bitmap.createBitmap(bmp.width,bmp.height,Bitmap.Config.ARGB_8888).also { out ->
+                val matrix=ColorMatrix().apply{setSaturation(0f);postConcat(ColorMatrix(floatArrayOf(1.35f,0f,0f,0f,-32f,0f,1.35f,0f,0f,-32f,0f,0f,1.35f,0f,-32f,0f,0f,0f,1f,0f)))}
+                Canvas(out).drawBitmap(bmp,0f,0f,Paint().apply{colorFilter=ColorMatrixColorFilter(matrix)})
+            }
+        } else null
+        val first=enhanced ?: bmp
         val recognizer=if(language.contains("hin")||language.contains("mar")) TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build()) else TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        val first=if(preferred=="enhanced") enhanced else bmp
-        val second=if(first===enhanced)bmp else enhanced
-        recognizer.process(InputImage.fromBitmap(first,0)).addOnSuccessListener { a ->
-            recognizer.process(InputImage.fromBitmap(second,0)).addOnSuccessListener { b ->
-                val chooseFirst=a.text.count{it.isLetterOrDigit()}>=b.text.count{it.isLetterOrDigit()}
-                val chosen=if(chooseFirst) a else b
-                val variant=if((chooseFirst && first===enhanced)||(!chooseFirst && second===enhanced))"enhanced" else "original"
-                result.success(JSONObject().put("text",chosen.text).put("quality","normal").put("variant",variant).toString());recognizer.close()
-            }.addOnFailureListener { result.success(JSONObject().put("text",a.text).put("quality","normal").put("variant",if(first===enhanced)"enhanced" else "original").toString());recognizer.close() }
-        }.addOnFailureListener { e -> result.error("OCR",e.message,null);recognizer.close() }
+        fun answer(text:String,variant:String){
+            result.success(JSONObject().put("text",text).put("quality","normal").put("variant",variant).toString())
+        }
+        try {
+            recognizer.process(InputImage.fromBitmap(first,0)).addOnSuccessListener { full ->
+                // A smaller, enlarged centre/lower crop makes invoice table cells readable
+                // without running a second expensive pass over the entire page.
+                val top=(first.height*.20f).toInt().coerceIn(0,first.height-1)
+                val bottom=(first.height*.86f).toInt().coerceIn(top+1,first.height)
+                val source=Bitmap.createBitmap(first,0,top,first.width,bottom-top)
+                val scale=minOf(1.7f,2600f/source.width).coerceAtLeast(1f)
+                val crop=if(scale>1.05f) Bitmap.createScaledBitmap(source,(source.width*scale).toInt(),(source.height*scale).toInt(),true) else source
+                try {
+                    recognizer.process(InputImage.fromBitmap(crop,0)).addOnSuccessListener { table ->
+                        val fullText=full.text.trim()
+                        val cropText=table.text.trim()
+                        val combined=if(cropText.isNotEmpty() && !fullText.contains(cropText)) "$fullText\n\n$cropText" else fullText
+                        answer(combined,if(cropText.isNotEmpty()) (if(enhanced!=null)"enhanced+table" else "original+table") else if(enhanced!=null)"enhanced" else "original")
+                        recognizer.close()
+                        if(crop!==source && !crop.isRecycled)crop.recycle()
+                        if(!source.isRecycled)source.recycle()
+                        if(enhanced!=null && !enhanced.isRecycled)enhanced.recycle()
+                        if(!bmp.isRecycled)bmp.recycle()
+                    }.addOnFailureListener {
+                        answer(full.text,if(enhanced!=null)"enhanced" else "original")
+                        recognizer.close()
+                        if(crop!==source && !crop.isRecycled)crop.recycle()
+                        if(!source.isRecycled)source.recycle()
+                        if(enhanced!=null && !enhanced.isRecycled)enhanced.recycle()
+                        if(!bmp.isRecycled)bmp.recycle()
+                    }
+                } catch(e:Exception) {
+                    answer(full.text,if(enhanced!=null)"enhanced" else "original")
+                    recognizer.close()
+                    if(!source.isRecycled)source.recycle()
+                    if(enhanced!=null && !enhanced.isRecycled)enhanced.recycle()
+                    if(!bmp.isRecycled)bmp.recycle()
+                }
+            }.addOnFailureListener { e ->
+                recognizer.close()
+                if(enhanced!=null && !enhanced.isRecycled)enhanced.recycle()
+                if(!bmp.isRecycled)bmp.recycle()
+                result.error("OCR",e.message,null)
+            }
+        } catch(e:Exception) {
+            recognizer.close()
+            if(enhanced!=null && !enhanced.isRecycled)enhanced.recycle()
+            if(!bmp.isRecycled)bmp.recycle()
+            result.error("OCR",e.message,null)
+        }
     }
     private fun translate(text:String,source:String,result:MethodChannel.Result){
         if(source=="en"){result.success(text);return}
