@@ -44,31 +44,19 @@ def verify_google_id_token(token:str,client_id:str):
 
 @app.post("/api/v1/auth/google")
 async def google_session(payload:dict):
-    """Exchange a Google ID token for a Supabase access token used by owner()."""
+    """Validate a Google ID token before the app uses it for backend requests."""
     identity=(payload.get("id_token") or "").strip()
     if not identity or len(identity)>10000:
         raise HTTPException(400,"A valid Google ID token is required")
-    base=os.getenv("SUPABASE_URL","").rstrip("/")
-    anon=os.getenv("SUPABASE_ANON_KEY","")
-    if not base or not anon:
-        raise HTTPException(503,"Supabase Google authentication is not configured")
+    client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID","").strip()
+    if not client_id:
+        raise HTTPException(503,"Google OAuth is not configured")
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            response=await client.post(
-                base+"/auth/v1/token?grant_type=id_token",
-                headers={"apikey":anon,"Content-Type":"application/json"},
-                json={"provider":"google","id_token":identity},
-            )
-        if response.status_code>=400:
-            raise HTTPException(401,"Google token was rejected by Supabase")
-        data=response.json()
-        if not data.get("access_token") or not (data.get("user") or {}).get("id"):
-            raise HTTPException(401,"Supabase did not return an authenticated session")
-        return {"access_token":data["access_token"],"expires_in":data.get("expires_in",3600)}
-    except HTTPException:
-        raise
-    except httpx.HTTPError as exc:
-        raise HTTPException(503,"Supabase authentication is temporarily unavailable") from exc
+        claims=await asyncio.to_thread(verify_google_id_token,identity,client_id)
+    except ValueError as exc:
+        raise HTTPException(401,"Google token was rejected") from exc
+    expires=max(0,int(claims.get("exp",0))-int(datetime.datetime.now(datetime.timezone.utc).timestamp()))
+    return {"access_token":identity,"expires_in":expires}
 
 @app.get("/api/v1/health")
 def health():return {"status":"ok","cloud_configured":storage.configured(),"free_only":True,"mode":"cloud" if storage.configured() else "local-development"}
