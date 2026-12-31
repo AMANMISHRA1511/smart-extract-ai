@@ -9,6 +9,8 @@ dependencies:
     sdk: flutter
   http: ^1.6.0
   google_sign_in: ^7.2.0
+  local_auth: ^2.3.0
+  flutter_secure_storage: ^9.2.4
   web: ^1.1.1
 dev_dependencies:
   flutter_test:
