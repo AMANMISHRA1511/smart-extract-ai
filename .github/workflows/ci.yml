@@ -99,6 +99,12 @@ jobs:
           keyPassword=$ANDROID_KEY_PASSWORD
           EOF
           echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Report release signing SHA-1
+        if: steps.signing.outputs.ready == 'true'
+        shell: bash
+        run: |
+          keytool -list -v -keystore mobile_app/android/app/release-key.jks -storepass "$ANDROID_STORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > "$RUNNER_TEMP/release-signing-report.txt"
+          awk '/SHA1:/ {print "Release signing SHA-1: " $2; exit}' "$RUNNER_TEMP/release-signing-report.txt"
       - name: Build signed release APK
         if: steps.signing.outputs.ready == 'true'
         run: |
