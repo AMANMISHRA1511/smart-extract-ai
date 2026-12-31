@@ -219,8 +219,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   Navigator.pop(ctx);
                   try {
                     await platform.installUpdate(updateUrl);
+                  } on PlatformException catch (e) {
+                    toast(e.message ?? 'Could not start the in-app update.');
                   } catch (_) {
-                    toast('Could not start the in-app update. Check install permission and try again.');
+                    toast('Could not start the in-app update. Try again.');
                   }
                 },
                 child: const Text('Update now'),
