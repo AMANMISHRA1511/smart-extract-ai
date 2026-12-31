@@ -1,7 +1,10 @@
 // Set these two public values at deployment. Never use a service role key.
+(()=>{
+'use strict';
 const authUrl='', publishableKey='';
 function loadApp(userId){
- if(userId){
+ if(!userId)throw Error("Sign-in required");
+ {
   const prefix='account:'+userId+':';
   const read=window.smartRead,save=window.smartSave;
   window.smartRead=k=>read(prefix+k);
@@ -26,11 +29,16 @@ async function accountLogin(){
  main button,main input{display:block;font:inherit;border:1px solid #d8cfc6;background:white;border-radius:14px;width:100%;padding:16px;margin:14px 0;box-sizing:border-box}
  main button{cursor:pointer;font-weight:600}
  main button[type=submit]{background:#b9400a;color:white}
- </style><b>◆ SmartExtract</b><h1>Sign in</h1><p>Access your billing workspace on this device.</p>
+ </style><b>◆ SmartExtract</b><h1>Sign in</h1><p>Verify your Google account to access your billing workspace.</p>
  <button id="google">Continue with Google</button>
  <output role="alert"></output>`;
  document.body.append(root);
  const google=root.querySelector('#google'),message=root.querySelector('output');
+ if(!authUrl||!publishableKey){
+  google.disabled=true;
+  message.textContent='Google sign-in is not configured. Contact the app owner.';
+  return;
+ }
  const base=authUrl+'/auth/v1/',redirect=location.origin+location.pathname;
  const b64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
  async function post(path,data){
@@ -40,7 +48,7 @@ async function accountLogin(){
  }
  function start(session){
   const user=session.user;
-  if(!session.access_token||!user?.id||!user.email_confirmed_at||!user.email||
+  if(user?.app_metadata?.provider!=='google'||!session.access_token||!user?.id||!user.email_confirmed_at||!user.email||
      !user.identities?.some(i=>i.provider==='google'&&i.identity_data?.email_verified===true&&
        i.identity_data.email?.toLowerCase()===user.email.toLowerCase()))throw Error();
   window.verifiedEmail=user.email;
@@ -67,6 +75,5 @@ async function accountLogin(){
   if(code_verifier)await run(async()=>start(await post('token?grant_type=pkce',{auth_code,code_verifier})));
  }
 }
-if(!authUrl&&!publishableKey)loadApp();
-else if(authUrl&&publishableKey)accountLogin();
-else document.body.textContent='Incomplete sign-in configuration.';
+return accountLogin();
+})();

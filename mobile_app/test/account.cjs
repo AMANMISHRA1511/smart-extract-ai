@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm');
 const code=fs.readFileSync('web/account.js','utf8').replace("authUrl='', publishableKey=''","authUrl='https://example.org', publishableKey='test'");
-async function test(verified,number){
+async function test(verified,provider,configured=true){
  const form={hidden:true},input={},google={remove(){}},output={},requests=[],storage={};
  const root={querySelector:s=>({form,input,'#google':google,output})[s]||{},remove(){}};
  const email='test@example.org';
@@ -9,13 +9,21 @@ async function test(verified,number){
  location:{origin:'https://example.org',pathname:'/',search:'?code=abc'},
  sessionStorage:{getItem:()=> 'verifier',removeItem(){}},
  smartRead:k=>storage[k]||'',smartSave:(k,v)=>{storage[k]=v;return true;},
- fetch:async url=>{requests.push(url);return {ok:true,json:async()=>({access_token:'test',user:{id:'sample',email,email_confirmed_at:'today',identities:[{provider:'google',identity_data:{email,email_verified:verified}}]}})}}};
+ fetch:async url=>{requests.push(url);return {ok:true,json:async()=>({access_token:'test',user:{id:'sample',app_metadata:{provider},email,email_confirmed_at:'today',identities:[{provider:'google',identity_data:{email,email_verified:verified}}]}})}}};
  context.window=context;
- await vm.runInNewContext(code,context);
- if(verified){
+ await vm.runInNewContext(configured?code:fs.readFileSync('web/account.js','utf8'),context);
+ assert.equal(context.loadApp,undefined);
+ if(!configured){assert(google.disabled);assert(!context.accountPrefix);assert.equal(requests.length,0);return;}
+ if(verified&&provider==='google'){
  assert.equal(context.verifiedEmail,email);
  assert.equal(context.accountPrefix,'account:sample:');
  }else assert(!context.accountPrefix);
  assert.deepEqual(requests,['https://example.org/auth/v1/token?grant_type=pkce']);
 }
-(async()=>{await test(false,'');await test(true,'');await test(true,'+919000000000');console.log('Google verification passed');})();
+(async()=>{
+ await test(false,'google',false);
+ await test(false,'google');
+ await test(true,'email');
+ await test(true,'google');
+ console.log('Missing configuration, unverified email, wrong provider and valid Google tests passed');
+})();
