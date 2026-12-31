@@ -42,5 +42,7 @@ Future<String> document(String lang) async =>
 external JSPromise<JSString> _backupInput();
 Future<String> backupInput() async => (await _backupInput().toDart).toDart;
 
+Future<void> installUpdate(String url) async {}
+
 @JS('smartLockSettings')
 external void lockSettings();
