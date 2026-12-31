@@ -57,3 +57,4 @@ void cancelScan() {}
 String scanProgress() => "";
 Future<String> document(String lang) => pick();
 Future<String> backupInput() async => throw UnsupportedError('Use web restore');
+void lockSettings() {}

@@ -288,6 +288,8 @@ void ensureInvoice(Map<String, String> f) {
     'invoice_number',
     'invoice_date',
     'vendor_name',
+    'customer_name',
+    'customer_phone',
     'currency',
     'subtotal',
     'tax',

@@ -4,6 +4,39 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_extract_ai/main.dart';
 
 void main() {
+  testWidgets('Ledger separates same-name customers and filters balances', (
+    t,
+  ) async {
+    await t.pumpWidget(const SmartExtractApp());
+    await t.pumpAndSettle();
+    final dynamic state = t.state(find.byType(Workspace));
+    state.records = <Map<String, dynamic>>[
+      for (var i = 0; i < 3; i++)
+        {
+          'id': '$i',
+          'saved': '2026-01-01',
+          'fields': {
+            'customer_name': 'Sample',
+            'customer_phone': i == 2 ? '5551112222' : '5553334444',
+            'entry': 'sale',
+            'currency': 'INR',
+            'total': '100',
+            'paid': i == 0 ? '0' : '100',
+            'invoice_number': 'INV-$i',
+          },
+        },
+    ];
+    state.go(3);
+    await t.pumpAndSettle();
+    expect(find.text('Part-paid  ·  2 invoices'), findsOneWidget);
+    expect(find.text('Paid  ·  1 invoice'), findsOneWidget);
+    expect(find.text('Due  ₹100.00'), findsOneWidget);
+    await t.enterText(find.byType(TextFormField).first, '1112222');
+    await t.pumpAndSettle();
+    expect(find.text('5553334444'), findsNothing);
+    expect(find.text('5551112222'), findsOneWidget);
+  });
+
   testWidgets('mobile billing totals and navigation', (t) async {
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
@@ -15,15 +48,21 @@ void main() {
     await t.tap(find.text('New invoice'));
     await t.pumpAndSettle();
     final inputs = find.byType(TextFormField);
-    for (final e in ['Example', 'Pencil', '3', '100'].asMap().entries) {
+    for (final e in [
+      'Example',
+      '9876543210',
+      'Pencil',
+      '3',
+      '100',
+    ].asMap().entries) {
       await t.enterText(inputs.at(e.key), e.value);
     }
     await t.pumpAndSettle();
     await t.tap(find.text('Add item'));
     await t.pumpAndSettle();
-    await t.enterText(inputs.at(4), '50');
-    await t.enterText(inputs.at(5), '10');
-    await t.enterText(inputs.at(6), '75');
+    await t.enterText(inputs.at(5), '50');
+    await t.enterText(inputs.at(6), '10');
+    await t.enterText(inputs.at(7), '75');
     await t.pumpAndSettle();
     expect(find.text('₹275.00'), findsOneWidget);
     expect(find.text('Balance  ₹200.00'), findsOneWidget);

@@ -150,6 +150,10 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     r'\b(?:prepared\s+for|bill\s+to|billed\s+to|customer\s+name|buyer)\s*:?[\t ]*([^\n]+?)(?=\s+(?:customer\s+code|booking\s+reference|invoice\s+(?:no\.?|number)|date)\b|$)',
   );
   put(
+    'customer_phone',
+    r'^[ \t]*(?:customer|buyer|client)\s+(?:phone|mobile|contact)(?:\s+(?:number|no\.?))?[ :\t]*(\+?[\d ()-]{7,24})$',
+  );
+  put(
     'customer_code',
     r'\b(?:customer\s+(?:code|id|no\.?))\s*[:#-]?\s*(' + idPattern + r')',
   );

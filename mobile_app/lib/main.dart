@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:ui' as ui;
 import 'dart:async';
 import 'dart:convert';
@@ -543,6 +544,8 @@ class _WorkspaceState extends State<Workspace> {
     final output = structuredFields(fields, acknowledged: confirm);
     final sale = invoiceCandidate(fields) && scannedSale;
     if (sale) {
+      if (!validPhone(fields['customer_phone'] ?? ''))
+        return toast('Check the customer phone number.');
       final code = (fields['currency'] ?? '').trim().toUpperCase();
       if (!['INR', 'USD', 'GBP', 'EUR'].contains(code))
         return toast('Choose INR, USD, EUR or GBP in the currency field.');
@@ -2064,11 +2067,14 @@ class _WorkspaceState extends State<Workspace> {
     String initial,
     ValueChanged<String> change, {
     bool numeric = false,
+    bool phone = false,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextFormField(
       initialValue: initial,
-      keyboardType: numeric
+      keyboardType: phone
+          ? TextInputType.phone
+          : numeric
           ? const TextInputType.numberWithOptions(decimal: true)
           : TextInputType.text,
       decoration: InputDecoration(labelText: name),
@@ -2245,13 +2251,229 @@ class _WorkspaceState extends State<Workspace> {
     );
   }
 
+  String customerPhone = '', ledgerQuery = '', ledgerFilter = 'All';
+  String digits(String s) => s.replaceAll(RegExp(r'\D'), '');
+  bool validPhone(String phone) =>
+      phone.trim().isEmpty ||
+      (RegExp(r'^\+?[\d ()-]+$').hasMatch(phone.trim()) &&
+          digits(phone).length >= 7 &&
+          digits(phone).length <= 15);
+  String account(Map<String, dynamic> d) {
+    final name = value(
+      d,
+      'customer_name',
+    ).trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final phone = digits(value(d, 'customer_phone'));
+    if ((name == 'walk-in' || name.isEmpty) && phone.isEmpty)
+      return 'walk:${d["id"]}';
+    return jsonEncode([name, phone]);
+  }
+
+  Future<void> editContact(List<Map<String, dynamic>> bills) async {
+    var name = value(bills.first, 'customer_name'),
+        phone = value(bills.first, 'customer_phone');
+    String? error;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => AlertDialog(
+          title: const Text('Edit customer'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Updates ${bills.length} invoice(s) in $currency. Matching names and phone numbers share a ledger.',
+                ),
+                TextFormField(
+                  initialValue: name,
+                  decoration: const InputDecoration(labelText: 'Customer'),
+                  onChanged: (v) => name = v,
+                ),
+                TextFormField(
+                  initialValue: phone,
+                  keyboardType: TextInputType.phone,
+                  decoration: InputDecoration(
+                    labelText: 'Phone (optional)',
+                    errorText: error,
+                  ),
+                  onChanged: (v) => phone = v,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (name.trim().isEmpty || !validPhone(phone)) {
+                  refresh(() => error = 'Check name and phone (7–15 digits)');
+                  return;
+                }
+                final selected = bills.toSet();
+                if (persist([
+                  for (final d in records)
+                    if (selected.contains(d))
+                      {
+                        ...d,
+                        'fields': {
+                          ...d['fields'],
+                          'customer_name': name.trim(),
+                          'customer_phone': phone.trim(),
+                        },
+                      }
+                    else
+                      d,
+                ]))
+                  Navigator.pop(ctx);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget customerList(Map<String, List<Map<String, dynamic>>> groups) {
+    final query = ledgerQuery.trim().toLowerCase();
+    final cards = <Widget>[];
+    for (final entry in groups.entries) {
+      final bills = entry.value, first = bills.first;
+      final name = value(first, 'customer_name'),
+          phone = value(first, 'customer_phone');
+      if (!name.toLowerCase().contains(query) &&
+          !(digits(query).isNotEmpty && digits(phone).contains(digits(query))))
+        continue;
+      final received = bills.fold<int>(
+        0,
+        (s, d) => s + cents(value(d, 'paid')),
+      );
+      final balance = bills.fold<int>(0, (s, d) => s + due(d));
+      final status = balance == 0
+          ? 'Paid'
+          : received == 0
+          ? 'Unpaid'
+          : 'Part-paid';
+      if (ledgerFilter != 'All' &&
+          ledgerFilter != status &&
+          !(ledgerFilter == 'Due' && balance > 0))
+        continue;
+      final color = balance == 0 ? const Color(0xff117747) : teal;
+      cards.add(
+        Card(
+          color: Colors.white,
+          elevation: 0,
+          margin: const EdgeInsets.only(bottom: 12),
+          child: ExpansionTile(
+            key: PageStorageKey('$currency-${entry.key}'),
+            title: Text(
+              name.isEmpty ? 'Walk-in' : name,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (phone.isNotEmpty) Text(phone),
+                Text(
+                  '$status  ·  ${bills.length} ${bills.length == 1 ? "invoice" : "invoices"}',
+                  style: TextStyle(color: color, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(
+                  value: balance + received == 0
+                      ? 1
+                      : received / (balance + received),
+                  color: const Color(0xff117747),
+                  backgroundColor: pale,
+                ),
+                const SizedBox(height: 8),
+                Text('Billed  ${moneyLabel(received + balance)}'),
+                Text('Received  ${moneyLabel(received)}'),
+                Text(
+                  'Due  ${moneyLabel(balance)}',
+                  style: TextStyle(color: color, fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            children: [
+              Wrap(
+                children: [
+                  TextButton.icon(
+                    onPressed: () => editContact(bills),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Edit contact'),
+                  ),
+                  if (phone.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: phone));
+                        toast('Number copied');
+                      },
+                      icon: const Icon(Icons.copy),
+                      label: const Text('Copy number'),
+                    ),
+                  TextButton.icon(
+                    onPressed: () {
+                      if (cart.isNotEmpty ||
+                          customer.isNotEmpty ||
+                          customerPhone.isNotEmpty)
+                        return toast('Finish the current invoice first.');
+                      customer = name;
+                      customerPhone = phone;
+                      go(5);
+                    },
+                    icon: const Icon(Icons.add),
+                    label: const Text('New invoice'),
+                  ),
+                ],
+              ),
+              for (final d in bills) saleTile(d),
+            ],
+          ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextFormField(
+          initialValue: ledgerQuery,
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            hintText: 'Search name or phone',
+          ),
+          onChanged: (v) => setState(() => ledgerQuery = v),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final label in ['All', 'Due', 'Unpaid', 'Part-paid', 'Paid'])
+              ChoiceChip(
+                label: Text(label),
+                showCheckmark: false,
+                selected: ledgerFilter == label,
+                onSelected: (_) => setState(() => ledgerFilter = label),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (cards.isEmpty) const Text('No matching customers.'),
+        ...cards,
+      ],
+    );
+  }
+
   Widget book(bool home) {
     final total = sales.fold<int>(0, (s, d) => s + cents(value(d, 'total')));
     final outstanding = sales.fold<int>(0, (s, d) => s + due(d));
-    final groups = <String, int>{};
+    final groups = <String, List<Map<String, dynamic>>>{};
     for (final d in sales) {
-      final k = value(d, 'customer_name').toLowerCase();
-      groups[k] = (groups[k] ?? 0) + due(d);
+      (groups[account(d)] ??= []).add(d);
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2390,16 +2612,7 @@ class _WorkspaceState extends State<Workspace> {
               ],
             ),
           ),
-        for (final k in groups.keys)
-          if (!home)
-            ExpansionTile(
-              title: Text(k),
-              trailing: Text(moneyLabel(groups[k]!)),
-              children: [
-                for (final d in sales)
-                  if (value(d, 'customer_name').toLowerCase() == k) saleTile(d),
-              ],
-            ),
+        if (!home && sales.isNotEmpty) customerList(groups),
         if (home)
           for (final d in sales.take(6)) saleTile(d),
       ],
@@ -2425,7 +2638,12 @@ class _WorkspaceState extends State<Workspace> {
           for (final d in unpaid)
             ListTile(
               title: Text(value(d, 'customer_name')),
-              subtitle: Text(value(d, 'invoice_number')),
+              subtitle: Text(
+                [
+                  value(d, 'invoice_number'),
+                  value(d, 'customer_phone'),
+                ].where((v) => v.isNotEmpty).join(' · '),
+              ),
               trailing: Text(moneyLabel(due(d))),
               onTap: () {
                 Navigator.pop(ctx);
@@ -2860,6 +3078,12 @@ class _WorkspaceState extends State<Workspace> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               input('Customer', customer, (v) => customer = v),
+              input(
+                'Phone (optional)',
+                customerPhone,
+                (v) => customerPhone = v,
+                phone: true,
+              ),
               if (stock.isNotEmpty)
                 OutlinedButton.icon(
                   onPressed: pickProduct,
@@ -2943,6 +3167,8 @@ class _WorkspaceState extends State<Workspace> {
               Text('Balance  ${moneyLabel(total - cents(paid))}'),
               const SizedBox(height: 16),
               action('Approve sale', Icons.check, () {
+                if (!validPhone(customerPhone))
+                  return toast('Enter a phone number with 7–15 digits.');
                 if ((customer.trim().isEmpty && cents(paid) != total) ||
                     cart.isEmpty ||
                     product.isNotEmpty ||
@@ -2973,6 +3199,7 @@ class _WorkspaceState extends State<Workspace> {
                   'customer_name': customer.trim().isEmpty
                       ? 'Walk-in'
                       : customer.trim(),
+                  'customer_phone': customerPhone.trim(),
                   'invoice_number': id,
                   'invoice_date': DateTime.now()
                       .toIso8601String()
@@ -2990,7 +3217,7 @@ class _WorkspaceState extends State<Workspace> {
                 f['tax_rate'] = taxPct.isEmpty ? '0' : taxPct;
                 if (persist([record(id, f), ...records])) {
                   cart.clear();
-                  customer = paid = '';
+                  customer = customerPhone = paid = '';
                   discount = taxPct = '0';
                   track = false;
                   editorVersion++;
@@ -3071,6 +3298,12 @@ class _WorkspaceState extends State<Workspace> {
           ),
         ),
         actions: [
+          if (kIsWeb)
+            IconButton(
+              tooltip: 'App lock',
+              onPressed: () => platform.lockSettings(),
+              icon: const Icon(Icons.lock_outline),
+            ),
           IconButton(
             tooltip: 'Payment reminders',
             onPressed: alerts,
