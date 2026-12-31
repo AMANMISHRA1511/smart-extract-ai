@@ -127,6 +127,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       lockReady = true;
     } else {
       _loadAppLock();
+      _restoreMobileSession();
     }
     connected = api.trim().isNotEmpty;
     final last = platform.read('se_currency');
@@ -155,6 +156,40 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         if (step == 2) status = 'Recovered your unsaved draft.';
       }
     } catch (_) {}
+  }
+
+  Future<void> _restoreMobileSession() async {
+    // A completed Google sign-in is remembered locally so closing/reopening
+    // the app does not send the user back to the sign-in screen.
+    try {
+      final rawProfile = platform.read('se_native_profile_v1');
+      if (rawProfile.isEmpty) return;
+      final decoded = jsonDecode(rawProfile);
+      if (decoded is! Map) return;
+      final saved = Map<String, dynamic>.from(decoded);
+      final id = (saved['google_id'] ?? '').toString();
+      final email = (saved['email'] ?? '').toString();
+      if (id.isEmpty || email.isEmpty || !mounted) return;
+
+      setState(() {
+        nativeUserId = id;
+        nativeEmail = email;
+        nativeName.text = (saved['name'] ?? '').toString();
+        nativeShop.text = (saved['shop'] ?? '').toString();
+        nativePhone.text = (saved['phone'] ?? '').toString();
+        nativeNeedsProfile = false;
+        nativeSignedIn = true;
+      });
+
+      // Refresh the Google ID token silently when Android still has a cached
+      // account. Local billing remains available if Google cannot refresh it.
+      final account = await nativeAuth.restoreGoogleSession();
+      if (account != null && account['id'] == id && mounted) {
+        setState(() => token = account['id_token'] ?? '');
+      }
+    } catch (_) {
+      // A malformed/missing local profile should fall back to normal sign-in.
+    }
   }
 
   @override
