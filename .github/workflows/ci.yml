@@ -39,10 +39,10 @@ jobs:
           flutter-version: '3.50.4'
           channel: stable
       - run: cd mobile_app && flutter pub get
-      - name: Build Android debug APK
+      - name: Build optimized Android APK
         run: >-
           cd mobile_app &&
-          flutter build apk --debug
+          flutter build apk --release
           --dart-define=API_BASE_URL=https://smart-extract-ai-fr8l.onrender.com
           --dart-define=GOOGLE_SERVER_CLIENT_ID=1052189775765-be2pvkr4eeajmballu9m8llropp4gjq6.apps.googleusercontent.com
       - name: Report GitHub debug signing fingerprint
@@ -56,9 +56,9 @@ jobs:
           echo "GitHub-built APK debug SHA-1: $sha1"
       - uses: actions/upload-artifact@v4
         with:
-          name: SmartExtract-Android-debug
+          name: SmartExtract-Android-preview
           path: |
-            mobile_app/build/app/outputs/flutter-apk/app-debug.apk
+            mobile_app/build/app/outputs/flutter-apk/app-release.apk
             github-debug-sha1.txt
           retention-days: 30
 
