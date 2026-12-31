@@ -27,14 +27,13 @@ async function accountLogin(){
  main button{cursor:pointer;font-weight:600}
  main button[type=submit]{background:#b9400a;color:white}
  </style><b>◆ SmartExtract</b><h1>Sign in</h1><p>Access your billing workspace on this device.</p>
- <button id="google">Continue with Google</button><p>Or use your mobile number</p>
- <form><label>Mobile number including country code<input type="tel" autocomplete="tel" value="+91" required></label>
- <section hidden><label>SMS verification code<input inputmode="numeric" autocomplete="one-time-code"></label></section>
- <button type="submit">Send code</button></form><button hidden id="reset">Change number or resend</button>
+ <button id="google">Continue with Google</button>
+ <form hidden><label>Mobile number (optional)<input type="tel" autocomplete="tel" placeholder="+91" maxlength="24"></label>
+ <p>For contact only. Saved in this browser. No SMS will be sent.</p>
+ <button type="submit">Continue</button></form>
  <output role="alert"></output>`;
  document.body.append(root);
- const [phone,otp]=root.querySelectorAll('input'),[google,submit,reset]=root.querySelectorAll('button');
- const message=root.querySelector('output'),section=root.querySelector('section');
+ const google=root.querySelector('#google'),message=root.querySelector('output');
  const base=authUrl+'/auth/v1/',redirect=location.origin+location.pathname;
  const b64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
  async function post(path,data){
@@ -43,15 +42,33 @@ async function accountLogin(){
   return r.json();
  }
  function start(session){
-  if(!session.access_token||!session.user?.id)throw Error();
-  root.remove();loadApp(session.user.id);
+  const user=session.user;
+  if(!session.access_token||!user?.id||!user.email_confirmed_at||!user.email||
+     !user.identities?.some(i=>i.provider==='google'&&i.identity_data?.email_verified===true&&
+       i.identity_data.email?.toLowerCase()===user.email.toLowerCase()))throw Error();
+  const key='account:'+user.id+':contact_phone';
+  const form=root.querySelector('form'),phone=root.querySelector('input');
+  phone.value=window.smartRead(key);
+  google.remove();
+  root.querySelector('h1').textContent='Email verified';
+  root.querySelector('p').textContent=user.email;
+  form.hidden=false;
+  form.onsubmit=e=>{
+   e.preventDefault();
+   const number=phone.value.replace(/[ ()-]/g,'');
+   if(number&&!/^\+?\d{7,15}$/.test(number)){
+    message.textContent='Enter 7–15 digits or leave the field blank.';return;
+   }
+   if(!window.smartSave(key,number)){message.textContent='Storage unavailable. Check your browser settings.';return;}
+   root.remove();loadApp(user.id);
+  };
  }
  async function run(fn){
   message.textContent='Please wait…';
-  google.disabled=submit.disabled=reset.disabled=true;
+  google.disabled=true;
   try{await fn();message.textContent='';}
-  catch{message.textContent='Could not complete sign-in. Check the number or code, or try Google again.';}
-  finally{google.disabled=submit.disabled=reset.disabled=false;}
+  catch{message.textContent='Could not complete sign-in. Try again with a verified Google account.';}
+  finally{google.disabled=false;}
  }
  google.onclick=()=>run(async()=>{
   const verifier=b64(crypto.getRandomValues(new Uint8Array(48)));
@@ -59,19 +76,6 @@ async function accountLogin(){
   sessionStorage.setItem('se_pkce',verifier);
   location.assign(base+'authorize?'+new URLSearchParams({provider:'google',redirect_to:redirect,code_challenge:challenge,code_challenge_method:'s256'}));
  });
- reset.onclick=()=>{phone.readOnly=false;otp.value='';section.hidden=reset.hidden=true;submit.textContent='Send code';};
- root.querySelector('form').onsubmit=e=>{
-  e.preventDefault();
-  const number=phone.value.replace(/[ ()-]/g,'');
-  if(!/^\+[1-9]\d{7,14}$/.test(number)){message.textContent='Include the country code, for example +91.';return;}
-  run(async()=>{
-   if(section.hidden){
-    phone.readOnly=true;
-    try{await post('otp',{phone:number,channel:'sms',create_user:true});}catch(e){phone.readOnly=false;throw e;}
-    section.hidden=reset.hidden=false;submit.textContent='Verify & sign in';otp.focus();
-   }else start(await post('verify',{type:'sms',phone:number,token:otp.value.trim()}));
-  });
- };
  const auth_code=new URLSearchParams(location.search).get('code');
  if(auth_code){
   history.replaceState(null,'',redirect);
