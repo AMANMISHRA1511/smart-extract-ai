@@ -99,6 +99,29 @@ TOTAL $50.10""", 'eng');
     expect(f['dispatch_number'], 'C-789');
     expect(m.preference(), 'enhanced');
   });
+  test('OCR crop fragments recover every invoice row without duplicates', () {
+    final f = rules(r'''Invoice
+Description
+Qty
+Unit Price
+Total
+Copy Paper 30 $37.06 $1111.80
+Recycled paper
+23
+$33.95
+$780.85
+Watermarked paper 13 $52.45 $681.85
+Tax $257.45
+Total $2831.95''', 'eng');
+    final items = parseItems(f['items']);
+    expect(items.length, 3);
+    expect(items.map((r) => r['description']).toList(), [
+      'Copy Paper',
+      'Watermarked paper',
+      'Recycled paper',
+    ]);
+    expect(f['calculated_subtotal'], '2574.50');
+  });
   test('consent and insufficient examples block patterns', () {
     final m = PatternModel([
       {
