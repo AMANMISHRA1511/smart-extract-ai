@@ -259,6 +259,226 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
       detected = true;
       continue;
     }
+    if (table &&
+        RegExp(
+          r'^\s*(?:qty|quantity|unit\s*price|rate|amount|total)\s*:?[\t ]*
+      table = false;
+      continue;
+    }
+    if (!table && !(RegExp(r'[$₹€£]').hasMatch(line) && row.hasMatch(line)))
+      continue;
+    final match = row.firstMatch(line), m = match ?? partial.firstMatch(line);
+    if (table && match == null) tableLines.add(line);
+    if (m == null) {
+      if (RegExp(r'\d.*[$₹€£]|[$₹€£].*\d').hasMatch(line)) incomplete = true;
+      continue;
+    }
+    final q = double.tryParse(m.group(2)!);
+    var p = parseMoney(m.group(3)!);
+    final a = match == null ? null : parseMoney(match.group(4)!);
+    if (q == null || p == null) {
+      incomplete = true;
+      continue;
+    }
+    final description = m.group(1)!.replaceAll('|', '').trim();
+    if (!m.group(3)!.replaceAll(RegExp(r'[^0-9.]'), '').contains('.') &&
+        a != null &&
+        q > 0 &&
+        (q * p - a).abs() > .01 &&
+        (q * p / 100 - a).abs() <= .01) {
+      p = p / 100;
+      incomplete = true;
+    }
+    if (a == null) incomplete = true;
+    final suspect =
+        !m.group(3)!.contains('.') &&
+        p >= 1000 &&
+        (a == null || (q * p - a).abs() > 0.01) &&
+        RegExp(r'[$₹£€]').hasMatch(line);
+    if (suspect) incomplete = true;
+    final item = {
+      'description': description,
+      'quantity': fmtQty(q),
+      'unit_price': suspect ? '' : formatMoney(p),
+      if (suspect) 'ocr_unit_price': m.group(3)!,
+      'amount': a == null ? '' : formatMoney(a),
+    };
+    final rowKey =
+        '${description.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '')}|$q';
+    if (seenRows.add(rowKey)) rows.add(item);
+  }
+  // ML Kit sometimes returns each table cell as its own text line. When
+  // the normal one-line parser found nothing, join short sliding windows from
+  // the detected table and retry the same strict 4-column row pattern.
+  final fallbackLines = tableLines;
+  if (fallbackLines.length >= 2) {
+    for (var start = 0; start < fallbackLines.length; start++) {
+      for (var width = 2; width <= 5 && start + width <= fallbackLines.length; width++) {
+        final joined = fallbackLines.skip(start).take(width).join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+        final match = row.firstMatch(joined);
+        if (match == null) continue;
+        final q = double.tryParse(match.group(2)!);
+        final p = parseMoney(match.group(3)!);
+        final amount = parseMoney(match.group(4)!);
+        if (q == null || q <= 0 || p == null || amount == null) continue;
+        final exactPrice = (q * p - amount).abs() <= .02;
+        final repairedScale = [10, 100].where((scale) =>
+            (q * p / scale - amount).abs() <= .02).firstOrNull;
+        if (!exactPrice && repairedScale == null) continue;
+        final description = match.group(1)!.replaceAll('|', '').trim();
+        if (description.isEmpty) continue;
+        final candidate = {
+          'description': description,
+          'quantity': fmtQty(q),
+          'unit_price': exactPrice ? formatMoney(p) : '',
+          if (!exactPrice) 'ocr_unit_price': match.group(3)!,
+          'amount': formatMoney(amount),
+        };
+        final duplicateIndex = rows.indexWhere((existing) =>
+            existing['description'] == candidate['description'] &&
+            existing['quantity'] == candidate['quantity'] &&
+            (existing['amount'] == candidate['amount'] ||
+                (existing['amount'] ?? '').isEmpty));
+        if (duplicateIndex < 0) {
+          // Recovered rows must satisfy printed quantity × unit price = amount
+          // (or a single missing decimal correction), so partial OCR remains useful.
+          rows.add(candidate);
+        } else if ((rows[duplicateIndex]['unit_price'] ?? '').isEmpty &&
+            (candidate['unit_price'] ?? '').isNotEmpty) {
+          rows[duplicateIndex] = candidate;
+        }
+      }
+    }
+    if (rows.isNotEmpty) detected = true;
+  }
+  final repaired = reconcileScan(rows, f, integerTotal);
+  if (rows.isNotEmpty) f['items'] = jsonEncode(rows);
+  if (repaired) {
+    f['ocr_review_note'] =
+        'Decimal points restored using item quantities and the invoice total. Verify prices and total before saving.';
+  } else if (detected && (incomplete || rows.isEmpty))
+    f['ocr_review_note'] =
+        'Some line-item cells could not be read reliably. Review or enter them manually.';
+  if (['invoice', 'gst_invoice', 'receipt'].contains(f['document_type'])) {
+    for (final key in [
+      'invoice_number',
+      'invoice_date',
+      'vendor_name',
+      'customer_name',
+      'currency',
+      'subtotal',
+      'tax',
+      'total',
+    ]) {
+      f.putIfAbsent(key, () => '');
+    }
+    f.putIfAbsent('items', () => '[]');
+  }
+  recalculate(f);
+}
+
+void recalculate(Map<String, String> f) {
+  for (final k in derivedKeys) {
+    f.remove(k);
+  }
+  final items = parseItems(f['items']);
+  final warnings = <String>[];
+  var sumCents = 0, qty = 0.0, complete = true;
+  for (var i = 0; i < items.length; i++) {
+    final row = items[i],
+        q = double.tryParse(row['quantity'] ?? ''),
+        p = parseMoney(row['unit_price'] ?? ''),
+        a = parseMoney(row['amount'] ?? '');
+    row.remove('calculated_amount');
+    if (q == null || !q.isFinite || q <= 0 || p == null) {
+      complete = false;
+      warnings.add('Item ${i + 1}: quantity or unit price needs review.');
+      continue;
+    }
+    final c = (q * p * 100).round();
+    sumCents += c;
+    qty += q;
+    row['calculated_amount'] = (c / 100).toStringAsFixed(2);
+    if (a == null) {
+      warnings.add('Item ${i + 1}: printed amount is missing.');
+    } else if ((c - (a * 100).round()).abs() > 1) {
+      warnings.add(
+        'Item ${i + 1}: printed amount differs from quantity × unit price.',
+      );
+    }
+  }
+  if (f.containsKey('items')) f['items'] = jsonEncode(items);
+  if (items.isNotEmpty && complete) {
+    f['calculated_subtotal'] = (sumCents / 100).toStringAsFixed(2);
+    f['total_quantity'] = fmtQty(qty);
+  }
+  final printedSubtotal = parseMoney(f['subtotal'] ?? '');
+  final lineSubtotal = parseMoney(f['calculated_subtotal'] ?? '');
+  if (printedSubtotal != null &&
+      lineSubtotal != null &&
+      (printedSubtotal - lineSubtotal).abs() > .01) {
+    warnings.add(
+      'Printed subtotal differs from the sum of calculated line items.',
+    );
+  }
+  final subtotal = lineSubtotal ?? printedSubtotal;
+  final printed = parseMoney(f['total'] ?? '');
+  final tax =
+      parseMoney(f['tax'] ?? '') ??
+      (['cgst', 'sgst', 'igst'].any((k) => (f[k] ?? '').isNotEmpty)
+          ? [
+              'cgst',
+              'sgst',
+              'igst',
+            ].fold<double>(0, (s, k) => s + (parseMoney(f[k] ?? '') ?? 0))
+          : null);
+  final discount = parseMoney(f['discount'] ?? '') ?? 0;
+  if (subtotal != null) {
+    final calculated =
+        ((subtotal * 100).round() +
+            ((tax ?? 0) * 100).round() -
+            (discount * 100).round()) /
+        100;
+    f['calculated_grand_total'] = formatMoney(calculated);
+    if (subtotal > 0 && tax != null)
+      f['tax_rate'] = (tax / subtotal * 100).toStringAsFixed(2);
+    if (printed != null) {
+      final delta = calculated - printed;
+      f['total_difference'] = formatMoney(delta);
+      if (delta.abs() > .01)
+        warnings.add(
+          'Printed invoice total differs from subtotal + tax − discount. Verify tax treatment.',
+        );
+    }
+  }
+  if (warnings.isNotEmpty) f['calculation_warning'] = warnings.join(' ');
+}
+
+Map<String, dynamic> structuredFields(
+  Map<String, dynamic> source, {
+  bool acknowledged = false,
+}) {
+  final f = source.map(
+    (k, v) => MapEntry(
+      k,
+      v is List || v is Map ? jsonEncode(v) : v?.toString() ?? '',
+    ),
+  );
+  recalculate(f);
+  final out = <String, dynamic>{...f};
+  if (f.containsKey('items'))
+    out['items'] = parseItems(
+      f['items'],
+    ).map((r) => r.map((k, v) => MapEntry(k, v.isEmpty ? null : v))).toList();
+  if (acknowledged && f.containsKey('calculation_warning'))
+    out['calculation_acknowledged'] = true;
+  return out;
+}
+,
+          caseSensitive: false,
+        ).hasMatch(line)) {
+      continue;
+    }
     if (RegExp(
       r'^\s*(?:sub\s*total|total|grand total|tax|payment terms|notes|address)\b',
       caseSensitive: false,
