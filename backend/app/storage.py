@@ -6,9 +6,6 @@ import sqlite3
 from pathlib import Path
 
 import httpx
-import psycopg
-from psycopg.rows import dict_row
-from psycopg.types.json import Jsonb
 
 
 def now():
@@ -46,12 +43,20 @@ def configured():
 
 
 def pg():
+    import psycopg
+    from psycopg.rows import dict_row
+
     return psycopg.connect(
         os.environ["DATABASE_URL"],
         row_factory=dict_row,
         connect_timeout=10,
         application_name="smart-extract-ai",
     )
+
+
+def pg_json(value):
+    from psycopg.types.json import Jsonb
+    return Jsonb(value)
 
 
 def vector_literal(values):
@@ -89,7 +94,7 @@ def save_draft(owner, id, rev, stage, payload):
                      stage=EXCLUDED.stage,payload=EXCLUDED.payload,updated_at=EXCLUDED.updated_at
                    WHERE document_drafts.revision <= EXCLUDED.revision
                    RETURNING id,revision,stage""",
-                (owner, id, rev, stage, Jsonb(payload), now()),
+                (owner, id, rev, stage, pg_json(payload), now()),
             ).fetchone()
         if not row:
             raise Conflict("Older draft revision")
@@ -118,7 +123,7 @@ def approve(owner, id, rev, payload):
                 raise Conflict("Draft revision is stale")
             row = c.execute(
                 "INSERT INTO verified_documents(owner_id,id,revision,payload) VALUES(%s,%s,%s,%s) RETURNING approved_at",
-                (owner, id, rev, Jsonb(payload)),
+                (owner, id, rev, pg_json(payload)),
             ).fetchone()
             c.execute("DELETE FROM document_drafts WHERE owner_id=%s AND id=%s", (owner, id))
         return {"id": id, "revision": rev, "fields": payload, "approved_at": row["approved_at"].isoformat()}
@@ -195,7 +200,7 @@ def save_embedding(owner, id, embedding, layout):
                    VALUES(%s,%s,%s,%s::vector,%s)
                    ON CONFLICT(owner_id,document_id,model_version) DO UPDATE SET
                      embedding=EXCLUDED.embedding,layout=EXCLUDED.layout,created_at=now()""",
-                (owner, id, "smart-pattern-1", vector_literal(embedding), Jsonb(layout)),
+                (owner, id, "smart-pattern-1", vector_literal(embedding), pg_json(layout)),
             )
         return
     if supabase_configured():
