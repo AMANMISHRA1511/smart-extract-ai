@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -392,7 +393,10 @@ class _WorkspaceState extends State<Workspace> {
         }
       }
     }
+    if (invoiceMode && result['document_type'] == 'general_document')
+      result['document_type'] = 'invoice';
     ensureInvoice(result);
+    if (invoiceCandidate(result)) result.putIfAbsent('discount', () => '');
     recalculate(result);
     if (translationWarnings.isNotEmpty)
       result['output_language'] = 'en (review translation)';
@@ -606,14 +610,30 @@ class _WorkspaceState extends State<Workspace> {
           child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: Map<String, dynamic>.from(d['fields']).entries
-                  .map(
-                    (e) => Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 7),
-                      child: Text('${e.key.replaceAll('_', ' ')}: ${e.value}'),
-                    ),
-                  )
-                  .toList(),
+              children: [
+                if (invoiceCandidate(d['fields']))
+                  invoiceSummary({
+                    for (final e in (d['fields'] as Map).entries)
+                      e.key.toString(): e.value is List
+                          ? jsonEncode(e.value)
+                          : e.value?.toString() ?? '',
+                  }),
+                ...Map<String, dynamic>.from(d['fields']).entries
+                    .where(
+                      (e) =>
+                          !invoiceCandidate(d['fields']) ||
+                          (!derivedKeys.contains(e.key) && e.key != 'items'),
+                    )
+                    .map(
+                      (e) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        child: Text(
+                          '${e.key.replaceAll('_', ' ')}: ${e.value}',
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ],
             ),
           ),
         ),
@@ -704,9 +724,24 @@ class _WorkspaceState extends State<Workspace> {
     ),
     child: Material(type: MaterialType.transparency, child: child),
   );
+  bool invoiceMode = true;
   Widget scan() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      if (step < 2)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('Invoice')),
+              ButtonSegment(value: false, label: Text('Auto detect')),
+            ],
+            selected: {invoiceMode},
+            onSelectionChanged: busy
+                ? null
+                : (v) => setState(() => invoiceMode = v.first),
+          ),
+        ),
       if (step == 3)
         panel(
           Column(
@@ -853,6 +888,7 @@ class _WorkspaceState extends State<Workspace> {
         ],
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: language,
           decoration: const InputDecoration(labelText: 'OCR language'),
           items: const [
@@ -887,7 +923,7 @@ class _WorkspaceState extends State<Workspace> {
           TextButton(onPressed: stopScan, child: const Text('Stop scan')),
         if (!busy && image.isNotEmpty && step != 3)
           TextButton(onPressed: () => go(5), child: const Text('New invoice')),
-        if (!busy && step == 2 && fields.containsKey('items')) invoiceSummary(),
+
         if (status.isNotEmpty) ...[
           const SizedBox(height: 12),
           Text(
@@ -1005,7 +1041,10 @@ class _WorkspaceState extends State<Workspace> {
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: () => setState(() {
-              fields['document_type'] = 'general_document';
+              fields['document_type'] = invoiceMode
+                  ? 'invoice'
+                  : 'general_document';
+              ensureInvoice(fields);
               step = 2;
             }),
             icon: const Icon(Icons.edit_outlined),
@@ -1023,6 +1062,7 @@ class _WorkspaceState extends State<Workspace> {
               }),
               child: const Text('Calculate as invoice'),
             ),
+          if (fields.containsKey('items')) invoiceSummary(),
           if (missingCalculation(fields) != null)
             Text(
               missingCalculation(fields)!,
@@ -1032,7 +1072,13 @@ class _WorkspaceState extends State<Workspace> {
             invoiceItemsEditor(),
             const SizedBox(height: 16),
           ],
-          ...fields.keys
+          ...[
+                for (final k in ['tax', 'discount', 'total', 'subtotal'])
+                  if (fields.containsKey(k)) k,
+                ...fields.keys.where(
+                  (k) => !['tax', 'discount', 'total', 'subtotal'].contains(k),
+                ),
+              ]
               .where(
                 (k) =>
                     k != 'items' &&
@@ -1083,11 +1129,6 @@ class _WorkspaceState extends State<Workspace> {
                   ),
                 ),
               ),
-          if (image.isEmpty &&
-              (fields.containsKey('items') || fields.containsKey('total'))) ...[
-            invoiceSummary(),
-            const SizedBox(height: 16),
-          ],
           OutlinedButton.icon(
             onPressed: addField,
             icon: const Icon(Icons.add),
@@ -1145,6 +1186,7 @@ class _WorkspaceState extends State<Workspace> {
               label: const Text('Approve & save'),
             ),
           ),
+          const SizedBox(height: 80),
         ],
       ],
     ),
@@ -1265,7 +1307,8 @@ class _WorkspaceState extends State<Workspace> {
     );
   }
 
-  Widget invoiceSummary() {
+  Widget invoiceSummary([Map<String, String>? data]) {
+    final fields = data ?? this.fields;
     final currency = fields['currency'] ?? '';
     String show(String k) => ((fields[k] ?? '').isEmpty
         ? 'Not extracted'
@@ -1311,6 +1354,18 @@ class _WorkspaceState extends State<Workspace> {
             ),
           ),
           const SizedBox(height: 8),
+          for (final item in parseItems(fields['items'])) ...[
+            const Divider(height: 18),
+            Text(
+              item['description'] ?? '',
+              style: const TextStyle(fontWeight: FontWeight.bold, color: navy),
+            ),
+            Text(
+              "${item['quantity']} × ${item['unit_price']} = ${item['calculated_amount'] ?? '—'}",
+              style: const TextStyle(fontSize: 16, color: navy),
+            ),
+          ],
+          const Divider(height: 18),
           if (fields.containsKey('total_quantity'))
             Text(
               'Total quantity: ${fields['total_quantity']}',
@@ -1330,7 +1385,7 @@ class _WorkspaceState extends State<Workspace> {
           const Divider(),
           amountRow('Printed invoice total', 'total', bold: true),
           amountRow(
-            'Calculated grand total',
+            'Total with added tax',
             'calculated_grand_total',
             bold: true,
           ),
@@ -1472,26 +1527,206 @@ class _WorkspaceState extends State<Workspace> {
   String cash(int n) => (n / 100).toStringAsFixed(2);
   String moneyLabel(int n) =>
       '${currency == "INR" ? "₹" : currency + " "}${cash(n)}';
-  List<Map<String, dynamic>> get sales => records
-      .where(
-        (d) => value(d, 'entry') == 'sale' && value(d, 'currency') == currency,
-      )
-      .toList();
+  List<Map<String, dynamic>>? indexed;
+  String indexedCurrency = '';
+  List<Map<String, dynamic>> localSales = [];
+  Map<String, double> inventoryCache = {};
+  Map<String, String> prices = {};
+  final photos = <String, Uint8List?>{};
+  String stockSearch = '';
+  void indexBooks() {
+    if (identical(indexed, records) && indexedCurrency == currency) return;
+    indexed = records;
+    indexedCurrency = currency;
+    localSales = [];
+    inventoryCache = {};
+    prices = {};
+    for (final d in records) {
+      final same = value(d, 'currency') == currency;
+      if (same && value(d, 'entry') == 'sale') localSales.add(d);
+      final direction = value(d, 'stock_change');
+      if (direction.isEmpty) continue;
+      for (final i in parseItems(d['fields']['items'])) {
+        final key = (i['description'] ?? '').trim().toLowerCase();
+        if (key.isEmpty) continue;
+        inventoryCache[key] =
+            (inventoryCache[key] ?? 0) +
+            (double.tryParse(i['quantity'] ?? '') ?? 0) *
+                (direction == 'in' ? 1 : -1);
+        if (same && value(d, 'selling_price').isNotEmpty)
+          prices.putIfAbsent(key, () => value(d, 'selling_price'));
+      }
+    }
+  }
+
+  List<Map<String, dynamic>> get sales {
+    indexBooks();
+    return localSales;
+  }
+
   int due(Map<String, dynamic> d) =>
       cents(value(d, 'total')) - cents(value(d, 'paid'));
   Map<String, double> get stock {
-    final m = <String, double>{};
-    for (final d in records) {
-      if (value(d, 'stock_change').isEmpty) continue;
-      for (final i in parseItems(d['fields']['items'])) {
-        final k = i['description']!.trim().toLowerCase();
-        m[k] =
-            (m[k] ?? 0) +
-            (double.tryParse(i['quantity']!) ?? 0) *
-                (value(d, 'stock_change') == 'in' ? 1 : -1);
-      }
+    indexBooks();
+    return inventoryCache;
+  }
+
+  String photoKey(String k) => 'product_' + base64Url.encode(utf8.encode(k));
+  Future<void> photo(String k) async {
+    try {
+      final picked = await platform.pick();
+      if (picked.isEmpty) return;
+      final bytes = base64Decode(
+        jsonDecode(picked)['image'].toString().split(',').last,
+      );
+      final codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: 96,
+        targetHeight: 96,
+        allowUpscaling: false,
+      );
+      final frame = await codec.getNextFrame();
+      final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      frame.image.dispose();
+      codec.dispose();
+      final small = data!.buffer.asUint8List();
+      if (!platform.save(photoKey(k), base64Encode(small)))
+        return toast('No storage available for photo.');
+      if (mounted) setState(() => photos[k] = small);
+    } catch (_) {
+      toast('Choose a smaller JPG or PNG.');
     }
-    return m;
+  }
+
+  Widget thumb(String name, {bool edit = false}) {
+    final k = name.trim().toLowerCase();
+    if (!photos.containsKey(k)) {
+      final stored = platform.read(photoKey(k));
+      photos[k] = stored.isEmpty ? null : base64Decode(stored);
+    }
+    final bytes = photos[k];
+    final icon = ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: bytes == null
+          ? Container(
+              width: 42,
+              height: 42,
+              color: pale,
+              child: Icon(
+                edit ? Icons.add_a_photo_outlined : Icons.inventory_2_outlined,
+                color: teal,
+                size: 21,
+              ),
+            )
+          : Image.memory(bytes, width: 42, height: 42, fit: BoxFit.cover),
+    );
+    return edit
+        ? Tooltip(
+            message: 'Choose product photo',
+            child: InkWell(onTap: () => photo(k), child: icon),
+          )
+        : icon;
+  }
+
+  Future<void> pickProduct() async {
+    String filter = '';
+    final key = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) {
+          final keys = stock.keys.where((k) => k.contains(filter)).toList();
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+            ),
+            child: SizedBox(
+              height: MediaQuery.sizeOf(ctx).height * .55,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: TextField(
+                      decoration: const InputDecoration(
+                        labelText: 'Find a product',
+                      ),
+                      onChanged: (v) => refresh(() => filter = v.toLowerCase()),
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: keys.length,
+                      itemBuilder: (_, i) {
+                        final k = keys[i];
+                        return ListTile(
+                          enabled: stock[k]! > 0,
+                          leading: thumb(k),
+                          title: Text(k),
+                          subtitle: Text('${fmtQty(stock[k]!)} in stock'),
+                          trailing: Text(
+                            prices.containsKey(k)
+                                ? moneyLabel(cents(prices[k]))
+                                : 'Enter price',
+                          ),
+                          onTap: () => Navigator.pop(ctx, k),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (key != null && mounted)
+      setState(() {
+        product = key;
+        price = prices[key] ?? '';
+        qty = '1';
+        track = true;
+        editorVersion++;
+      });
+  }
+
+  Widget today() {
+    final day = DateTime.now().toIso8601String().split('T').first;
+    final bills = sales
+        .where((d) => d['saved'].toString().startsWith(day))
+        .toList();
+    final sum = bills.fold<int>(0, (a, d) => a + cents(value(d, 'total')));
+    final left = bills.fold<int>(0, (a, d) => a + due(d));
+    final low = stock.values.where((n) => n <= 5).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        titleLine('Today’s sales'),
+        panel(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${bills.length} invoices  ·  ${moneyLabel(sum)}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18,
+                ),
+              ),
+              Text(
+                'Received ${moneyLabel(sum - left)}   ·   Due ${moneyLabel(left)}',
+              ),
+              if (low > 0)
+                TextButton(
+                  onPressed: () => go(4),
+                  child: Text('$low products at 5 units or less'),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   void go(int i) => setState(() => page = i);
@@ -1509,7 +1744,7 @@ class _WorkspaceState extends State<Workspace> {
   );
   Widget animated(int n, {Color color = navy, double size = 30}) =>
       TweenAnimationBuilder<double>(
-        duration: const Duration(milliseconds: 330),
+        duration: page == 5 ? Duration.zero : const Duration(milliseconds: 180),
         curve: Curves.easeOut,
         tween: Tween(begin: 0, end: n.toDouble()),
         builder: (_, v, child) => FittedBox(
@@ -1580,7 +1815,7 @@ class _WorkspaceState extends State<Workspace> {
     'learn': false,
   };
   Future<void> adjustment([Map<String, dynamic>? sale]) async {
-    String item = '', units = '', rate = '';
+    String item = '', units = '', rate = '', selling = '';
     bool incoming = true;
     final payment = sale != null;
     await showDialog(
@@ -1618,6 +1853,13 @@ class _WorkspaceState extends State<Workspace> {
                     'Unit cost ($currency)',
                     rate,
                     (v) => refresh(() => rate = v),
+                    numeric: true,
+                  ),
+                if (!payment && incoming)
+                  input(
+                    'Selling price (optional)',
+                    selling,
+                    (v) => selling = v,
                     numeric: true,
                   ),
                 if (!payment)
@@ -1661,6 +1903,8 @@ class _WorkspaceState extends State<Workspace> {
                   ]))
                     return;
                 } else {
+                  if (incoming && selling.isNotEmpty && cents(selling) <= 0)
+                    return toast('Check selling price.');
                   if (item.isEmpty ||
                       parseMoney(rate) == null ||
                       cents(rate) < 0)
@@ -1670,6 +1914,8 @@ class _WorkspaceState extends State<Workspace> {
                   if (!persist([
                     record(item, {
                       'document_type': 'stock',
+                      if (incoming && selling.isNotEmpty)
+                        'selling_price': cash(cents(selling)),
                       'currency': currency,
                       'stock_change': incoming ? 'in' : 'out',
                       'items': [
@@ -1786,6 +2032,7 @@ class _WorkspaceState extends State<Workspace> {
           ),
         ),
         if (home) ...[
+          today(),
           titleLine('Quick access'),
           pair(
             panel(
@@ -1944,6 +2191,12 @@ class _WorkspaceState extends State<Workspace> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               input('Customer', customer, (v) => customer = v),
+              if (stock.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: pickProduct,
+                  icon: const Icon(Icons.inventory_2_outlined),
+                  label: const Text('Choose from stock'),
+                ),
               input('Product', product, (v) => product = v),
               pair(
                 input('Quantity', qty, (v) => qty = v, numeric: true),
@@ -1971,6 +2224,7 @@ class _WorkspaceState extends State<Workspace> {
               for (final r in cart)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
+                  leading: thumb(r['description']!),
                   title: Text(r['description']!),
                   subtitle: Text(
                     '${r["quantity"]} × ${r["unit_price"]} = ${r["amount"]}',
@@ -1986,6 +2240,15 @@ class _WorkspaceState extends State<Workspace> {
                 input('Tax %', taxPct, (v) => taxPct = v, numeric: true),
               ),
               input('Received', paid, (v) => paid = v, numeric: true),
+              TextButton(
+                onPressed: total > 0
+                    ? () => setState(() {
+                        paid = cash(total);
+                        editorVersion++;
+                      })
+                    : null,
+                child: const Text('Paid in full'),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Deduct from stock'),
@@ -1999,7 +2262,7 @@ class _WorkspaceState extends State<Workspace> {
               Text('Balance  ${moneyLabel(total - cents(paid))}'),
               const SizedBox(height: 16),
               action('Approve sale', Icons.check, () {
-                if (customer.trim().isEmpty ||
+                if ((customer.trim().isEmpty && cents(paid) != total) ||
                     cart.isEmpty ||
                     product.isNotEmpty ||
                     price.isNotEmpty)
@@ -2013,7 +2276,7 @@ class _WorkspaceState extends State<Workspace> {
                     cents(paid) > total)
                   return toast('Check discount, tax and payment.');
                 if (track) {
-                  final available = stock;
+                  final available = Map<String, double>.from(stock);
                   for (final r in cart) {
                     final k = r['description']!.toLowerCase();
                     available[k] =
@@ -2026,7 +2289,9 @@ class _WorkspaceState extends State<Workspace> {
                 final f = structuredFields({
                   'entry': 'sale',
                   'document_type': 'invoice',
-                  'customer_name': customer.trim(),
+                  'customer_name': customer.trim().isEmpty
+                      ? 'Walk-in'
+                      : customer.trim(),
                   'invoice_number': id,
                   'invoice_date': DateTime.now()
                       .toIso8601String()
@@ -2063,16 +2328,30 @@ class _WorkspaceState extends State<Workspace> {
     children: [
       action('Adjust stock', Icons.add, () => adjustment()),
       titleLine('On hand'),
+      const Text('Tap the camera or photo to choose a product image.'),
+      const SizedBox(height: 12),
+      TextField(
+        decoration: const InputDecoration(labelText: 'Search stock'),
+        onChanged: (v) => setState(() => stockSearch = v.toLowerCase()),
+      ),
       if (stock.isEmpty)
         panel(const Text('Add opening stock to start tracking products.')),
-      for (final e in stock.entries)
+      for (final e
+          in stock.entries.where((e) => e.key.contains(stockSearch)).take(60))
         ListTile(
-          leading: const Icon(Icons.inventory_2_outlined, color: teal),
+          leading: thumb(e.key, edit: true),
           title: Text(e.key),
+          subtitle: Text(
+            [
+              if (prices.containsKey(e.key)) moneyLabel(cents(prices[e.key])),
+              if (e.value <= 5) e.value <= 0 ? 'Out of stock' : 'Low stock',
+            ].join(' · '),
+          ),
           trailing: Text(fmtQty(double.parse(e.value.toStringAsFixed(6)))),
         ),
-      titleLine('Stock movements'),
-      for (final d in records)
+      titleLine('Recent stock movements'),
+      for (final d
+          in records.where((d) => value(d, 'stock_change').isNotEmpty).take(20))
         if (value(d, 'stock_change').isNotEmpty)
           ListTile(
             onTap: () => detail(d),
@@ -2135,6 +2414,40 @@ class _WorkspaceState extends State<Workspace> {
           const SizedBox(width: 16),
         ],
       ),
+      bottomSheet: page == 1 && step == 2 && fields.containsKey('items')
+          ? Material(
+              color: navy,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          fields['calculated_grand_total'] != null
+                              ? 'Total with added tax'
+                              : 'Item subtotal',
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                      Text(
+                        "${fields['currency'] ?? ''} ${fields['calculated_grand_total'] ?? fields['calculated_subtotal'] ?? fields['subtotal'] ?? ''}",
+                        style: const TextStyle(
+                          fontSize: 18,
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : null,
       bottomNavigationBar: wide
           ? null
           : NavigationBar(
@@ -2169,7 +2482,7 @@ class _WorkspaceState extends State<Workspace> {
             ),
           Expanded(
             child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 260),
+              duration: const Duration(milliseconds: 110),
               transitionBuilder: (c, a) => FadeTransition(
                 opacity: a,
                 child: SlideTransition(

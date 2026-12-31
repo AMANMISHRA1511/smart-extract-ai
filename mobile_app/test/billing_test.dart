@@ -77,4 +77,35 @@ void main() {
     expect(find.text('INV-25'), findsNWidgets(2));
     expect(find.text('INV-100'), findsOneWidget);
   });
+  testWidgets('Scan shows each calculation and updates immediately on edit', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(const SmartExtractApp());
+    await t.pumpAndSettle();
+    await t.tap(find.text('Scan'));
+    await t.pumpAndSettle();
+    final dynamic state = t.state(find.byType(Workspace));
+    state.rawCtrl.text = r"""Example shop
+Description Qty Unit Price Total
+Books 3 $12.50 $37.50
+Pens 4 $3.15 $12.60
+Tax $5.01
+Total $50.10""";
+    await state.extractText();
+    await t.pumpAndSettle();
+    expect(find.text('3 × 12.50 = 37.50'), findsOneWidget);
+    expect(find.text('USD 55.11'), findsWidgets);
+    final v = state.editorVersion;
+    await t.enterText(find.byKey(ValueKey('$v-item-0-quantity')), '4');
+    await t.pumpAndSettle();
+    expect(find.text('USD 67.61'), findsWidgets);
+    await t.enterText(find.byKey(ValueKey('$v-item-0-unit_price')), '10');
+    await t.pumpAndSettle();
+    expect(find.text('USD 57.61'), findsWidgets);
+    expect(find.text('USD 50.10'), findsOneWidget);
+  });
 }
