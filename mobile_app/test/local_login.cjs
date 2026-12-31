@@ -13,7 +13,14 @@ global.localStorage={getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v),r
 require(process.cwd()+'/web/lock.js');
 const box=document.body.elements[0], form=box.form,click=text=>form.elements.find(b=>b.textContent===text).onclick();
 (async()=>{
-await click('Create local profile');['Shop','123456','123456'].forEach((v,i)=>form.elements[i].value=v);
+form.elements[1].value='Example';form.elements[3].value='Shop';
+form.elements[5].value='123';await click('Save profile');assert(!data.has('se_business_v1'));
+form.elements[5].value='9876543210';await click('Save profile');
+assert.equal(JSON.parse(data.get('se_business_v1')).phone,'+919876543210');
+await click('Continue to dashboard');smartLockSettings();await click('Edit profile');
+form.elements[5].value='+91 9988776655';await click('Save profile');
+assert.equal(JSON.parse(data.get('se_business_v1')).phone,'+919988776655');
+smartLockSettings();await click('Set up passcode');['Shop','123456','123456'].forEach((v,i)=>form.elements[i].value=v);
 await click('Save & lock');assert(box.open);assert(!data.get('se_lock_v1').includes('123456'));
 form.elements[0].value='000000';await click('Sign in');assert(box.open);
 form.elements[0].value='123456';await click('Sign in');assert(!box.open);

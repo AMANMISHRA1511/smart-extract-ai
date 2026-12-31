@@ -12,12 +12,10 @@ async function test(verified,number){
  fetch:async url=>{requests.push(url);return {ok:true,json:async()=>({access_token:'test',user:{id:'sample',email,email_confirmed_at:'today',identities:[{provider:'google',identity_data:{email,email_verified:verified}}]}})}}};
  context.window=context;
  await vm.runInNewContext(code,context);
- assert.equal(form.hidden,!verified);
  if(verified){
- input.value=number;form.onsubmit({preventDefault(){}});
- assert.equal(context.smartRead('contact_phone'),number);
+ assert.equal(context.verifiedEmail,email);
  assert.equal(context.accountPrefix,'account:sample:');
  }else assert(!context.accountPrefix);
  assert.deepEqual(requests,['https://example.org/auth/v1/token?grant_type=pkce']);
 }
-(async()=>{await test(false,'');await test(true,'');await test(true,'+919000000000');console.log('Google verification and optional phone passed');})();
+(async()=>{await test(false,'');await test(true,'');await test(true,'+919000000000');console.log('Google verification passed');})();

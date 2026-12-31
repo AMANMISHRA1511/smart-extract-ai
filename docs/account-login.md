@@ -1,6 +1,6 @@
 # Web account sign-in
 
-Before switching, download a backup under Invoices. Existing local data stays in its original browser storage. After sign-in restore only the backup belonging to that account. Account workspaces are browser-local, unencrypted and separated by Supabase user ID. Only a verified Google email can sign in. The optional contact phone is unverified and stored in this browser. This is not a cloud database or a security boundary against someone with browser storage access.
+Before switching, download a backup under Invoices. Existing local data stays in its original browser storage. After sign-in restore only the backup belonging to that account. Account workspaces are browser-local, unencrypted and separated by Supabase user ID. Only a verified Google email can sign in. Registration requires full name, business name and an Indian mobile number. The number is unverified. Profile details are stored only in this browser. Use the lock icon and Edit profile to change them. With no auth credentials, local mode uses the same profile form without email verification. This is not a cloud database or a security boundary against someone with browser storage access.
 
 1. In Supabase Auth enable Google with a Google OAuth web client. Register the Supabase callback URL in Google. Allow the exact deployed site URL with trailing slash in Supabase redirects.
 2. Leave phone authentication disabled. No SMS provider is needed.

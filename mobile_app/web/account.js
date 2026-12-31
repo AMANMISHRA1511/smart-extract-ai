@@ -28,9 +28,6 @@ async function accountLogin(){
  main button[type=submit]{background:#b9400a;color:white}
  </style><b>◆ SmartExtract</b><h1>Sign in</h1><p>Access your billing workspace on this device.</p>
  <button id="google">Continue with Google</button>
- <form hidden><label>Mobile number (optional)<input type="tel" autocomplete="tel" placeholder="+91" maxlength="24"></label>
- <p>For contact only. Saved in this browser. No SMS will be sent.</p>
- <button type="submit">Continue</button></form>
  <output role="alert"></output>`;
  document.body.append(root);
  const google=root.querySelector('#google'),message=root.querySelector('output');
@@ -46,22 +43,9 @@ async function accountLogin(){
   if(!session.access_token||!user?.id||!user.email_confirmed_at||!user.email||
      !user.identities?.some(i=>i.provider==='google'&&i.identity_data?.email_verified===true&&
        i.identity_data.email?.toLowerCase()===user.email.toLowerCase()))throw Error();
-  const key='account:'+user.id+':contact_phone';
-  const form=root.querySelector('form'),phone=root.querySelector('input');
-  phone.value=window.smartRead(key);
-  google.remove();
-  root.querySelector('h1').textContent='Email verified';
-  root.querySelector('p').textContent=user.email;
-  form.hidden=false;
-  form.onsubmit=e=>{
-   e.preventDefault();
-   const number=phone.value.replace(/[ ()-]/g,'');
-   if(number&&!/^\+?\d{7,15}$/.test(number)){
-    message.textContent='Enter 7–15 digits or leave the field blank.';return;
-   }
-   if(!window.smartSave(key,number)){message.textContent='Storage unavailable. Check your browser settings.';return;}
-   root.remove();loadApp(user.id);
-  };
+  window.verifiedEmail=user.email;
+  window.googleName=user.user_metadata?.full_name||'';
+  root.remove();loadApp(user.id);
  }
  async function run(fn){
   message.textContent='Please wait…';

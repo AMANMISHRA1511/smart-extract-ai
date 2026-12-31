@@ -42,7 +42,7 @@ dialog.innerHTML=`<style>
 #seLogin input{font-size:16px;color:#242520}
 #seLogin input[type=password]{letter-spacing:4px}
 #seLogin input::placeholder{letter-spacing:normal}
-#seLogin b,#seLogin output{color:#af3d09}
+#seLogin label{display:block;font-weight:600;font-size:13px;margin-top:9px}#seLogin p{overflow-wrap:anywhere}#seLogin b,#seLogin output{color:#af3d09}
 </style><b>◆ &nbsp; SmartExtract</b><h2></h2><p></p><form></form><output role="alert"></output>`;
 document.body.append(dialog);
 dialog.oncancel=e=>e.preventDefault();
@@ -54,7 +54,7 @@ function screen(title,info){
  dialog.querySelector('h2').textContent=title;dialog.querySelector('p').textContent=info;
  if(!dialog.open)dialog.showModal();
 }
-function close(){generation++;locked=false;last=Date.now();form.replaceChildren();dialog.close();}
+function close(){if(window.accountPrefix&&!profile().phone){locked=false;return registration();}generation++;locked=false;last=Date.now();form.replaceChildren();dialog.close();}
 function field(label,pin=true){
  const i=document.createElement('input');i.placeholder=label;i.setAttribute('aria-label',label);i.autocomplete='off';
  i.maxLength=pin?6:40;if(pin){i.type='password';i.inputMode='numeric';}
@@ -70,10 +70,42 @@ function button(label,fn){
  };form.append(b);
 }
 form.onsubmit=e=>{e.preventDefault();form.querySelector('button')?.click();};
+const profileKey=(window.accountPrefix||'')+'se_business_v1';
+function profile(){
+ try{return JSON.parse(localStorage.getItem(profileKey))||{};}catch{return {};}
+}
+function registration(edit=false){
+ const old=profile();
+ screen(edit?'Edit profile':'Your business',window.verifiedEmail?'Verified email · '+window.verifiedEmail:'Local profile · Saved in this browser');
+ const add=(title,value,auto)=>{
+  const label=document.createElement('label');label.textContent=title;form.append(label);
+  const input=field(title,false);input.value=value||'';input.autocomplete=auto;
+  input.id='se-'+auto;label.htmlFor=input.id;input.maxLength=80;
+  return input;
+ };
+ const name=add('Full name',old.name||window.googleName,'name');
+ const shop=add('Shop or business name',old.shop,'organization');
+ const phone=add('Mobile number (+91)',old.phone||localStorage.getItem((window.accountPrefix||'')+'contact_phone'),'tel');
+ phone.type='tel';phone.placeholder='10-digit mobile number';phone.maxLength=20;
+ const hint=document.createElement('p');hint.textContent='Contact only. No OTP will be sent.';form.append(hint);
+ button('Save profile',()=>{
+  const number=phone.value.replace(/[ ()-]/g,'').replace(/^(?:\+91|91)(?=\d{10}$)/,'');
+  if(!name.value.trim()||!shop.value.trim()){error.textContent='Enter your full name and business name.';return;}
+  if(!/^[6-9]\d{9}$/.test(number)){error.textContent='Enter a valid 10-digit Indian mobile number.';return;}
+  localStorage.setItem(profileKey,JSON.stringify({name:name.value.trim(),shop:shop.value.trim(),phone:'+91'+number}));
+  if(edit||read())return close();
+  screen('Profile saved','Protect your bills with a passcode. You can enable fingerprint or device unlock after setting your code.');
+  button('Set up passcode',()=>setup(null));
+  button('Continue to dashboard',close);
+ });
+ if(edit)button('Cancel',close);
+ else if(window.accountPrefix)button('Sign out',()=>location.reload());
+}
+
 function setup(previous){
  screen(previous?'Change passcode':'Set up sign-in','One local profile for this browser. Keep a private backup. The screen lock does not encrypt records. Forgotten codes cannot be recovered.');
  const name=field('Your name or shop',false),pin=field('6-digit passcode'),again=field('Confirm passcode');
- name.value=previous?.name||'';
+ name.value=previous?.name||profile().name||'';
  button('Save & lock',async token=>{
   if(!name.value.trim()||!/^\d{6}$/.test(pin.value)||pin.value!==again.value){error.textContent='Enter a name and matching six-digit codes.';return;}
   const salt=encode(random(16)),check=await hash(pin.value,salt);
@@ -119,16 +151,18 @@ function settings(p){
  button('Turn off app lock',()=>{localStorage.removeItem(key);localStorage.setItem('se_guest','1');close();});
  button('Done',close);
 }
-function welcome(){
- screen('Your billing desk','Create a local sign-in for this browser or continue without an app lock.');
- button('Create local profile',()=>setup(null));
- button('Continue without lock',()=>{localStorage.setItem('se_guest','1');close();});
-}
+function welcome(){registration();}
 window.smartLockSettings=()=>{
  if(locked)return;
- if(!read()&&!window.accountPrefix)return setup(null);
- screen('App lock','Locks when you leave the tab or after five minutes without activity.');
- button('Lock now',()=>login());if(read())button('Sign-in settings',()=>login(true));else button('Enable passcode',()=>setup(null));if(window.accountPrefix)button('Sign out',()=>location.reload());button('Cancel',close);
+ const saved=profile();
+ screen('My profile',saved.shop?[saved.shop,saved.name,saved.phone].join(' · '):'Manage your business details and security.');
+ button('Edit profile',()=>registration(true));
+ if(read()){
+  button('Lock now',()=>login());
+  button('Sign-in settings',()=>login(true));
+ }else button('Set up passcode',()=>setup(null));
+ if(window.accountPrefix)button('Sign out',()=>location.reload());
+ button('Cancel',close);
 };
 function autoLock(){if(read()&&(!locked||dialog.querySelector('h2').textContent==='Confirm passcode'))login();}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)autoLock();});
@@ -136,5 +170,5 @@ window.addEventListener('pagehide',autoLock);
 window.addEventListener('storage',e=>{if(e.key===key&&read())login();});
 for(const event of ['pointerdown','keydown','wheel','touchstart'])window.addEventListener(event,()=>{if(!locked)last=Date.now();},{capture:true,passive:true});
 setInterval(()=>{if(Date.now()-last>=300000)autoLock();},5000);
-if(read())login();else if(!window.accountPrefix&&!localStorage.getItem('se_guest'))welcome();
+if(read())login();else if(!profile().phone&&(window.accountPrefix||!localStorage.getItem('se_guest')))welcome();
 })();
