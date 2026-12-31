@@ -309,7 +309,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
   // the normal one-line parser found nothing, join short sliding windows from
   // the detected table and retry the same strict 4-column row pattern.
   final fallbackLines = tableLines.isNotEmpty ? tableLines : sourceLines;
-  if (rows.isEmpty && fallbackLines.length >= 2) {
+  if (fallbackLines.length >= 2) {
     for (var start = 0; start < fallbackLines.length; start++) {
       for (var width = 2; width <= 5 && start + width <= fallbackLines.length; width++) {
         final joined = fallbackLines.skip(start).take(width).join(' ').replaceAll(RegExp(r'\\s+'), ' ').trim();
@@ -332,11 +332,16 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
           if (!exactPrice) 'ocr_unit_price': match.group(3)!,
           'amount': formatMoney(amount),
         };
-        final duplicate = rows.any((existing) =>
+        final duplicateIndex = rows.indexWhere((existing) =>
             existing['description'] == candidate['description'] &&
             existing['quantity'] == candidate['quantity'] &&
             existing['amount'] == candidate['amount']);
-        if (!duplicate) rows.add(candidate);
+        if (duplicateIndex < 0) {
+          rows.add(candidate);
+        } else if ((rows[duplicateIndex]['unit_price'] ?? '').isEmpty &&
+            (candidate['unit_price'] ?? '').isNotEmpty) {
+          rows[duplicateIndex] = candidate;
+        }
       }
     }
     if (rows.isNotEmpty) detected = true;
