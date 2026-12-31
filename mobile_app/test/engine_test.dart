@@ -3,6 +3,21 @@ import 'package:smart_extract_ai/engine.dart';
 import 'package:smart_extract_ai/invoice.dart';
 
 void main() {
+  test('damaged heading and incomplete invoice cannot silently pass', () {
+    final f = rules(r'''Example Ltd
+Date 01/01/2026
+$''', 'eng');
+    expect(f['document_type'], 'invoice');
+    expect(validate(f, acknowledge: true), isNotEmpty);
+    final g = rules(r'''Example Ltd
+Date 01/01/2026
+Pens 3 $4.00 $12.00
+Tax $1.20
+Total $13.20''', 'eng');
+    expect(g['calculated_grand_total'], '13.20');
+    expect(validate(g), isEmpty);
+  });
+
   test('invoice amounts and tax validation', () {
     final f = rules(
       'Tax Invoice\nVendor: Sharma Traders\nInvoice No: INV-1025\nGSTIN: 27ABCDE1234F1Z5\nSubtotal: INR 4000.00\nTax: INR 720.00\nTotal: INR 4720.00',

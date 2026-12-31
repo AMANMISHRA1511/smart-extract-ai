@@ -101,13 +101,21 @@ Map<String, String> rules(String text, String language) {
       if (n != null) fields[key] = n.toStringAsFixed(2);
     }
   }
+  if (fields['document_type'] == 'general_document' &&
+      RegExp(
+        r'inv[o0][i1l]ce|unit\s*price|\bqty\b|\bsubtotal\b|\btotal\b',
+      ).hasMatch(low))
+    fields['document_type'] = 'invoice';
   extractInvoiceDetails(text, fields);
+  ensureInvoice(fields);
   return fields;
 }
 
 double? money(String v) => parseMoney(v);
 List<String> validate(Map<String, String> fields, {bool acknowledge = false}) {
   final errs = <String>[];
+  final missing = missingCalculation(fields);
+  if (missing != null) errs.add(missing);
   if (!fields.entries.any(
     (e) =>
         ![
@@ -265,4 +273,40 @@ class PatternModel {
     }
     return added;
   }
+}
+
+bool invoiceCandidate(Map f) =>
+    ['invoice', 'gst_invoice'].contains(f['document_type']) ||
+    (f['document_type'] == 'general_document' &&
+        (f['invoice_number'] != null ||
+            f['items'] != null ||
+            (f['invoice_date'] != null && f['currency'] != null)));
+void ensureInvoice(Map<String, String> f) {
+  if (!invoiceCandidate(f)) return;
+  if (f['document_type'] == 'general_document') f['document_type'] = 'invoice';
+  for (final key in [
+    'invoice_number',
+    'invoice_date',
+    'vendor_name',
+    'currency',
+    'subtotal',
+    'tax',
+    'total',
+  ]) {
+    f.putIfAbsent(key, () => '');
+  }
+  f.putIfAbsent('items', () => '[]');
+  recalculate(f);
+}
+
+String? missingCalculation(Map f) {
+  if (!invoiceCandidate(f)) return null;
+  final rows = parseItems(f['items']);
+  if (rows.isEmpty && parseMoney('${f['subtotal']}') == null)
+    return 'No item amounts found. Add quantity and unit price, or enter the subtotal.';
+  if (rows.isNotEmpty && f['calculated_subtotal'] == null)
+    return 'Check quantity and price for every item.';
+  if (f['calculated_grand_total'] == null)
+    return 'Enter tax or GST amounts. Enter 0 for a tax-free invoice.';
+  return null;
 }

@@ -392,6 +392,7 @@ class _WorkspaceState extends State<Workspace> {
         }
       }
     }
+    ensureInvoice(result);
     recalculate(result);
     if (translationWarnings.isNotEmpty)
       result['output_language'] = 'en (review translation)';
@@ -548,8 +549,12 @@ class _WorkspaceState extends State<Workspace> {
       acknowledged: d['fields']['calculation_acknowledged'] == true,
     );
     if (value(d, 'entry') == 'sale') f['tax_rate'] = value(d, 'tax_rate');
+    if (type == 'PDF' && missingCalculation(f) != null) {
+      repair(d);
+      return;
+    }
     if (type == 'PDF') {
-      platform.pdf(jsonEncode(d['fields']), '$name.pdf');
+      platform.pdf(jsonEncode(f), '$name.pdf');
     } else {
       platform.download(
         const JsonEncoder.withIndent('  ').convert(f),
@@ -558,6 +563,35 @@ class _WorkspaceState extends State<Workspace> {
       );
     }
     toast('$type export prepared.');
+  }
+
+  void repair(Map<String, dynamic> d) {
+    if (busy || step == 2 || image.isNotEmpty && step != 3) {
+      toast('Finish the current scan first.');
+      return;
+    }
+    reset();
+    setState(() {
+      raw = d['raw']?.toString() ?? '';
+      rawCtrl.text = raw;
+      fields.addAll(rules(raw, 'eng'));
+      for (final e in (d['fields'] as Map).entries) {
+        if (e.value != null &&
+            e.value.toString().isNotEmpty &&
+            e.key != 'items')
+          fields[e.key] = e.value.toString();
+      }
+      if (parseItems(d['fields']['items']).isNotEmpty)
+        fields['items'] = jsonEncode(d['fields']['items']);
+      fields['document_type'] = 'invoice';
+      ensureInvoice(fields);
+      fileName = 'Corrected ${d["name"]}';
+      page = 1;
+      step = 2;
+      status =
+          'Check the date and enter missing amounts. Approval saves a corrected copy.';
+    });
+    checkpoint();
   }
 
   Future<void> detail(Map<String, dynamic> d) async {
@@ -589,8 +623,13 @@ class _WorkspaceState extends State<Workspace> {
             child: const Text('JSON'),
           ),
           TextButton(
-            onPressed: () => export(d, 'PDF'),
-            child: const Text('PDF'),
+            onPressed: () {
+              Navigator.pop(ctx);
+              export(d, 'PDF');
+            },
+            child: Text(
+              missingCalculation(d['fields']) == null ? 'PDF' : 'Fix invoice',
+            ),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx),
@@ -974,6 +1013,21 @@ class _WorkspaceState extends State<Workspace> {
           ),
         ] else ...[
           if (busy) const LinearProgressIndicator(),
+          if (!fields.containsKey('items'))
+            OutlinedButton(
+              onPressed: () => setState(() {
+                fields['document_type'] = 'invoice';
+                ensureInvoice(fields);
+                confirm = false;
+                editorVersion++;
+              }),
+              child: const Text('Calculate as invoice'),
+            ),
+          if (missingCalculation(fields) != null)
+            Text(
+              missingCalculation(fields)!,
+              style: const TextStyle(color: teal),
+            ),
           if (fields.containsKey('items')) ...[
             invoiceItemsEditor(),
             const SizedBox(height: 16),

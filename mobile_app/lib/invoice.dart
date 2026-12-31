@@ -177,7 +177,8 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
       table = false;
       continue;
     }
-    if (!table) continue;
+    if (!table && !(RegExp(r'[$₹€£]').hasMatch(line) && row.hasMatch(line)))
+      continue;
     final match = row.firstMatch(line), m = match ?? partial.firstMatch(line);
     if (m == null) {
       if (RegExp(r'\d.*[$₹€£]|[$₹€£].*\d').hasMatch(line)) incomplete = true;

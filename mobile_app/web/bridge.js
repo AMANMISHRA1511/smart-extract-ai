@@ -48,13 +48,13 @@ window.smartOcr=async function(data,lang,preferred){
   first=await read(0,1,1650);
   const result=(text,variant)=>JSON.stringify({text,variant,quality:'normal'});
   const rows=first.split('\n').filter(l=>/\s\d+\s+[$₹€£]?\d+\.\d{2}\s+[$₹€£]?\d+\.\d{1,2}$/.test(l));
-  if(/invoice|unit price|description|qty/i.test(first)&&(!rows.length||!/^\s*(grand )?total\s*[:$₹€£0-9]/im.test(first)||rows.length<3)){
+  if((!rows.length||!/^\s*(grand )?total\s*[:$₹€£0-9]/im.test(first)||rows.length<3)){
    partial=result(first,'original');
    progress='Checking invoice table…';
    const band=await read(.18,.60,2700);
-   if(/(?:description|item|product|particulars).*?(?:qty|quantity|unit price|rate|price|amount|total)/i.test(band)){
+   if(/(?:description|item|product|particulars).*?(?:qty|quantity|unit price|rate|price|amount|total)|\d+\s+[$₹€£]\d|(?:tax|total)\s*[$₹€£]/i.test(band)){
     const header=/^(?:description|item|product|particulars).*?(?:qty|quantity|unit price|rate|price|amount|total)/im;
-    const extra=band.slice(Math.max(0,band.search(header)));
+    const extra=header.test(band)?band.slice(band.search(header)):'Description Qty Unit Price Total\n'+band;
     if(!rows.length||extra.split('\n').filter(l=>/\s\d+\s+[$₹€£]?\d/.test(l)).length>=rows.length)
      return result(first.split(header)[0]+'\n'+extra+'\n'+first.split(/^(?:payment terms|notes|address)\b/im).slice(1).join('\n'),'original+table');
    }
