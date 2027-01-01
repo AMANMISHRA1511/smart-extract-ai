@@ -445,6 +445,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     lockPinController.dispose();
     nativeName.dispose();
+    authUsername.dispose();
+    authPassword.dispose();
     nativeShop.dispose();
     nativePhone.dispose();
     draftTimer?.cancel();
@@ -738,45 +740,6 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       draftId = '';
     });
     checkpoint();
-  }
-
-  Future<void> _exchangeGoogleToken() async {
-    if (!connected || googleIdToken.isEmpty) {
-      token = '';
-      return;
-    }
-    try {
-      final uri = Uri.parse(
-        api.replaceAll(RegExp(r'/+$'), '') + '/api/v1/auth/google',
-      );
-      final response = await http
-          .post(
-            uri,
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({'id_token': googleIdToken}),
-          )
-          .timeout(const Duration(seconds: 8));
-      if (response.statusCode != 200) {
-        token = '';
-        return;
-      }
-      final data = Map<String, dynamic>.from(jsonDecode(response.body));
-      token = data['access_token']?.toString() ?? '';
-    } catch (_) {
-      token = '';
-    }
-  }
-
-  Future<void> _refreshGoogleCloudSession() async {
-    try {
-      final account = await nativeAuth.restoreGoogleSession();
-      if (account != null &&
-          account['id'] == nativeUserId &&
-          (account['id_token'] ?? '').isNotEmpty) {
-        googleIdToken = account['id_token']!;
-        await _exchangeGoogleToken();
-      }
-    } catch (_) {}
   }
 
   Future<Map<String, dynamic>> request(
