@@ -819,7 +819,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                 .ocr(image, language, model.preference())
                 .timeout(
                   const Duration(seconds: 15),
-                  onTimeout: () => {
+                  onTimeout: () {
                     platform.cancelScan();
                     throw TimeoutException('Scan timed out');
                   },
