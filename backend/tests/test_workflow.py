@@ -92,6 +92,22 @@ class Workflow(unittest.TestCase):
    f,p,trail=asyncio.run(route("Vendor: Example",allow_cloud=True,client_factory=factory))
    self.assertEqual(p,"groq");self.assertEqual(trail,["gemini: quota"]);self.assertEqual(HEALTH["gemini"]["quota"],1)
   COOLDOWN.clear();HEALTH.clear()
+ def test_vendor_username_password_sessions(self):
+  created=self.client.post("/api/v1/auth/register",json={"username":"small_vendor","password":"correct-horse-9"})
+  self.assertEqual(created.status_code,200,created.text)
+  token=created.json()["access_token"]
+  self.assertTrue(token)
+  self.assertEqual(self.client.get("/api/v1/documents",headers={"Authorization":"Bearer "+token}).status_code,200)
+  duplicate=self.client.post("/api/v1/auth/register",json={"username":"small_vendor","password":"correct-horse-9"})
+  self.assertEqual(duplicate.status_code,409)
+  denied=self.client.post("/api/v1/auth/login",json={"username":"small_vendor","password":"wrong-password"})
+  self.assertEqual(denied.status_code,401)
+  login=self.client.post("/api/v1/auth/login",json={"username":"small_vendor","password":"correct-horse-9"})
+  self.assertEqual(login.status_code,200,login.text)
+  login_token=login.json()["access_token"]
+  self.assertEqual(self.client.post("/api/v1/auth/logout",headers={"Authorization":"Bearer "+login_token}).status_code,200)
+  self.assertEqual(self.client.get("/api/v1/documents",headers={"Authorization":"Bearer "+login_token}).status_code,401)
+
  def test_approval_conflict(self):
   d=self.approve(1,"AA");self.assertEqual(self.client.post(f"/api/v1/documents/{d['id']}/approve",json={"fields":{"document_type":"invoice","vendor_name":"Different"},"confirm_review":True}).status_code,409)
 if __name__=="__main__":unittest.main()
