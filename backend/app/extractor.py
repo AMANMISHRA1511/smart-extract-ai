@@ -51,33 +51,76 @@ def extract_rules(text: str, language: str="auto") -> dict:
         for s in lines[start:]:
             if 3<len(s)<100 and not s.endswith("?") and not re.search(r"invoice|receipt|bill|date|GSTIN|\d{4}|prepared for|customer|description|unit price|total|tax|^\W|[:|]",s,re.I):
                 fields["vendor_name"]=s;break
-    # Parse table rows only when a line-item heading is present. Do not parse random IDs as prices.
+    # Parse line items from both normal OCR rows and OCR output that puts each
+    # table cell on its own line (common with narrow invoices and PDFs).
     table=False;rows={};incomplete=False
+    pending_desc="";pending_nums=[]
+    money_cell=re.compile(r"(?i)(?:USD|INR|EUR|GBP|CAD|AUD|NZD|JPY|AED|Rs\.?|US\$|[$₹€£])?\s*\(?[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:[.,]\d{1,3})?\)?")
+    def add_row(desc,qv,pv,av=None,derived=False):
+        nonlocal incomplete
+        desc=desc.strip(" |:.-")
+        try:
+            q=Decimal(str(qv).replace(",",""))
+            p=amount(pv);a=amount(av)
+            if not desc or q<=0 or p is None:return False
+            if derived and a is None:
+                a=str((q*Decimal(p)).quantize(Decimal(".01")));incomplete=True
+            # Repair a dropped decimal only when the printed extension proves it.
+            price_evidence=re.sub(r"[^0-9.]", "", str(pv))
+            if "." not in price_evidence and a is not None:
+                candidate=(Decimal(p)/100).quantize(Decimal(".01"))
+                if abs(candidate*q-Decimal(a))<=Decimal(".01") and abs(Decimal(p)*q-Decimal(a))>Decimal(".01"):
+                    p=str(candidate);incomplete=True
+            item={"description":desc,"quantity":str(q),"unit_price":p,"amount":a}
+            if a is None:incomplete=True
+            score=2 if a is not None and abs(q*Decimal(p)-Decimal(a))<=Decimal(".01") else 1 if a is not None else 0
+            key=re.sub(r"\W+","",desc.lower())
+            if key and (key not in rows or score>rows[key][0]):rows[key]=(score,item)
+            return True
+        except (ValueError,TypeError,ArithmeticError):return False
     for line in text.splitlines():
         if re.search(r"(?:description|item|product|particulars)\b.*(?:qty|quantity|unit\s*price|rate|price|amount|total)",line,re.I):
-            table=True;continue
+            table=True;pending_desc="";pending_nums=[];continue
         if re.match(r"^\s*(?:sub\s*total|total|grand total|tax|payment terms|notes|address)\b",line,re.I):
-            table=False;continue
+            table=False;pending_desc="";pending_nums=[];continue
         if not table:continue
         m=ROW.match(line) or PARTIAL_ROW.match(line)
-        if not m:
-            if re.search(r"\d.*[$₹€£]|[$₹€£].*\d",line):incomplete=True
+        if m:
+            d=m.groupdict()
+            if add_row(d["description"],d["quantity"],d["unit_price"],d.get("amount")):
+                pending_desc="";pending_nums=[]
+            else:incomplete=True
             continue
-        d=m.groupdict();q=Decimal(d["quantity"]);p=amount(d["unit_price"]);a=amount(d.get("amount"))
-        if p is None:incomplete=True;continue
-        desc=d["description"].strip(" |")
-        # A missing decimal can be recovered only if the other printed cell proves it.
-        price_evidence=re.sub(r"[^0-9.]", "", d["unit_price"])
-        if "." not in price_evidence and a is not None and q>0:
-            candidate=(Decimal(p)/100).quantize(Decimal(".01"))
-            if abs(candidate*q-Decimal(a))<=Decimal(".01") and abs(Decimal(p)*q-Decimal(a))>Decimal(".01"):
-                p=str(candidate);incomplete=True
-        item={"description":desc,"quantity":str(q),"unit_price":p,"amount":a}
-        if a is None:incomplete=True
-        # Prefer a reading that satisfies the arithmetic over conflicting duplicate OCR rows.
-        score=2 if a is not None and abs(q*Decimal(p)-Decimal(a))<=Decimal(".01") else 1 if a is not None else 0
-        key=re.sub(r"\W+","",desc.lower())
-        if key not in rows or score>rows[key][0]:rows[key]=(score,item)
+        # Find numeric cells and retain nonnumeric text as the item description.
+        cells=[]
+        for cell in money_cell.finditer(line):
+            raw=cell.group(0).strip()
+            if not re.search(r"\d",raw):continue
+            cells.append((cell.start(),cell.end(),raw))
+        letters=re.sub(r"[\W\d_]+","",line,flags=re.UNICODE)
+        if letters and cells:
+            desc=line[:cells[0][0]].strip(" |:.-")
+            if not desc:desc=pending_desc
+            vals=[c[2] for c in cells]
+            if desc and len(vals)>=2:
+                qv,pv=vals[0],vals[1]
+                av=vals[2] if len(vals)>=3 else None
+                if av is None:
+                    try:av=str((Decimal(amount(qv))*Decimal(amount(pv))).quantize(Decimal(".01")));incomplete=True
+                    except Exception:av=None
+                if add_row(desc,qv,pv,av):pending_desc="";pending_nums=[]
+                else:incomplete=True
+            elif desc:
+                pending_desc=desc;pending_nums=vals
+            elif pending_desc:
+                pending_nums.extend(vals)
+        elif cells and pending_desc:
+            pending_nums.extend(c[2] for c in cells)
+            if len(pending_nums)>=3:
+                if add_row(pending_desc,pending_nums[0],pending_nums[1],pending_nums[2]):
+                    pending_desc="";pending_nums=[]
+                else:
+                    pending_nums=pending_nums[:3];incomplete=True
     if rows:
         fields["items"]=[r[1] for r in rows.values()]
         if incomplete:fields["ocr_review_note"]="Some table cells could not be read reliably; compare all items to the original."
