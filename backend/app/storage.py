@@ -19,12 +19,16 @@ def db():
         c.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT, owner TEXT, revision INTEGER, stage TEXT, payload TEXT, updated TEXT, PRIMARY KEY(owner,id))")
         c.execute("CREATE TABLE IF NOT EXISTS documents (id TEXT, owner TEXT, revision INTEGER, payload TEXT, approved_at TEXT, PRIMARY KEY(owner,id))")
         c.execute("CREATE TABLE IF NOT EXISTS document_embeddings (owner TEXT, document_id TEXT, model_version TEXT, embedding TEXT NOT NULL, layout TEXT NOT NULL, PRIMARY KEY(owner,document_id,model_version))")
+        c.execute("CREATE TABLE IF NOT EXISTS vendor_accounts (uid TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, salt TEXT NOT NULL, created TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS vendor_sessions (token_hash TEXT PRIMARY KEY, owner TEXT NOT NULL, expires TEXT NOT NULL)")
         return c
     path=os.getenv("LOCAL_DB_PATH","data/smart_extract.db")
     Path(path).parent.mkdir(parents=True,exist_ok=True)
     c=sqlite3.connect(path);c.row_factory=sqlite3.Row
     c.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT, owner TEXT, revision INTEGER, stage TEXT, payload TEXT, updated TEXT, PRIMARY KEY(owner,id))")
     c.execute("CREATE TABLE IF NOT EXISTS documents (id TEXT, owner TEXT, revision INTEGER, payload TEXT, approved_at TEXT, PRIMARY KEY(owner,id))")
+    c.execute("CREATE TABLE IF NOT EXISTS vendor_accounts (uid TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, salt TEXT NOT NULL, created TEXT NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS vendor_sessions (token_hash TEXT PRIMARY KEY, owner TEXT NOT NULL, expires TEXT NOT NULL)")
     return c
 
 def execute(c,sql,params=()):
@@ -111,3 +115,38 @@ def retrieve_embeddings(owner,embedding):
             if score>=.25:result.append({"score":score,**layout})
         except (ValueError,TypeError,KeyError):continue
     return sorted(result,key=lambda x:x["score"],reverse=True)[:4]
+
+
+def create_vendor(uid,username,password_hash,salt):
+    username=username.strip().lower()
+    try:
+        with db() as c:
+            execute(c,"INSERT INTO vendor_accounts VALUES(?,?,?,?,?)",(uid,username,password_hash,salt,now()))
+        return True
+    except Exception as exc:
+        message=str(exc).lower()
+        if "unique" in message or "duplicate" in message:
+            return False
+        raise
+
+def get_vendor(username):
+    with db() as c:
+        row=execute(c,"SELECT uid,username,password_hash,salt FROM vendor_accounts WHERE username=?",(username.strip().lower(),)).fetchone()
+    return dict(row) if row else None
+
+def save_session(token_hash,owner,expires):
+    with db() as c:
+        execute(c,"INSERT INTO vendor_sessions VALUES(?,?,?)",(token_hash,owner,expires))
+
+def session_owner(token_hash):
+    with db() as c:
+        row=execute(c,"SELECT owner,expires FROM vendor_sessions WHERE token_hash=?",(token_hash,)).fetchone()
+    if not row:return None
+    try:
+        if datetime.datetime.fromisoformat(row["expires"])<=datetime.datetime.now(datetime.timezone.utc):return None
+    except (ValueError,TypeError):return None
+    return row["owner"]
+
+def revoke_session(token_hash):
+    with db() as c:
+        execute(c,"DELETE FROM vendor_sessions WHERE token_hash=?",(token_hash,))
