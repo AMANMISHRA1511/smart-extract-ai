@@ -12,9 +12,6 @@ import 'invoice.dart';
 import 'platform_native.dart'
     if (dart.library.js_interop) 'platform_web.dart'
     as platform;
-import 'native_auth_stub.dart'
-    if (dart.library.io) 'native_auth.dart'
-    as nativeAuth;
 
 const _sessionProfileKey = 'smart_extract_mobile_profile_v1';
 const _signedOutKey = 'smart_extract_mobile_signed_out_v1';
@@ -34,24 +31,10 @@ class ApiRequestFailure implements Exception {
   final String detail;
 }
 
-String googleSignInFailure(Object error) {
-  final details = error.toString();
-  final normalized = details.toLowerCase();
-  if (normalized.contains('account reauth failed') ||
-      normalized.contains('google_signinexceptioncode.canceled') ||
-      normalized.contains('apiexception: 10')) {
-    return 'Google sign-in was cancelled or this APK does not match the Android OAuth client. If you did not cancel, check package com.smartextract.smart_extract_ai and the SHA-1 for this exact APK in Google Cloud.';
-  }
-  if (normalized.contains('network')) {
-    return 'Google sign-in needs an internet connection. Check your connection and try again.';
-  }
-  return 'Google sign-in could not finish. Try again; if it repeats, check this APK’s Android OAuth package and SHA-1 configuration.';
-}
-
 String cloudFailureMessage(Object error) {
   if (error is ApiRequestFailure) {
     if (error.statusCode == 401) {
-      return 'Google session expired or rejected. Sign out, sign in again, then retry.';
+      return 'Your account session expired. Sign in again to use cloud sync.';
     }
     if (error.statusCode == 503) return 'Cloud authentication is not configured.';
     return 'Cloud API returned ${error.statusCode}${error.detail.isEmpty ? '' : ': ${error.detail}'}';
@@ -111,8 +94,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   int availableBuild = 0;
   String updateUrl = '';
   final lockPinController = TextEditingController();
-  String nativeUserId = '', nativeEmail = '', nativeGoogleName = '', nativeError = '';
-  String googleIdToken = '';
+  String nativeUserId = '', nativeEmail = '', nativeError = '';
+  bool authRegisterMode = false;
+  final authUsername = TextEditingController();
+  final authPassword = TextEditingController();
   final nativeName = TextEditingController();
   final nativeShop = TextEditingController();
   final nativePhone = TextEditingController();
@@ -258,8 +243,6 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   }
 
   Future<void> _restoreMobileSession() async {
-    // A completed Google sign-in is remembered locally so closing/reopening
-    // the app does not send the user back to the sign-in screen.
     try {
       if (await _lockStorage.read(key: _signedOutKey) == 'true') return;
       final secureProfile = await _lockStorage.read(key: _sessionProfileKey);
@@ -268,30 +251,19 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       final decoded = jsonDecode(rawProfile);
       if (decoded is! Map) return;
       final saved = Map<String, dynamic>.from(decoded);
-      final id = (saved['google_id'] ?? '').toString();
-      final email = (saved['email'] ?? '').toString();
-      if (id.isEmpty || email.isEmpty || !mounted) return;
-
+      final savedToken = (saved['token'] ?? '').toString();
+      final username = (saved['username'] ?? '').toString();
+      if (savedToken.isEmpty || username.isEmpty || !mounted) return;
+      token = savedToken;
       setState(() {
-        nativeUserId = id;
-        nativeEmail = email;
+        nativeUserId = (saved['uid'] ?? username).toString();
+        nativeEmail = username;
         nativeName.text = (saved['name'] ?? '').toString();
         nativeShop.text = (saved['shop'] ?? '').toString();
         nativePhone.text = (saved['phone'] ?? '').toString();
-        nativeNeedsProfile = false;
         nativeSignedIn = true;
       });
-
-      // Refresh the Google ID token silently when Android still has a cached
-      // account. Local billing remains available if Google cannot refresh it.
-      final account = await nativeAuth.restoreGoogleSession();
-      if (account != null && account['id'] == id && mounted) {
-        googleIdToken = account['id_token'] ?? '';
-        await _exchangeGoogleToken();
-      }
-    } catch (_) {
-      // A malformed/missing local profile should fall back to normal sign-in.
-    }
+    } catch (_) {}
   }
 
   @override
@@ -490,84 +462,73 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       );
   }
 
-  Future<void> signInMobileWithGoogle() async {
+  Future<void> signInWithPassword() async {
     if (nativeBusy) return;
+    final username = authUsername.text.trim().toLowerCase();
+    final password = authPassword.text;
+    if (!RegExp(r'^[a-z0-9_.-]{3,32}$').hasMatch(username)) {
+      setState(() => nativeError = 'Username must be 3–32 characters using letters, numbers, dot, underscore or hyphen.');
+      return;
+    }
+    if (password.length < 8) {
+      setState(() => nativeError = 'Password must contain at least 8 characters.');
+      return;
+    }
+    if (!connected || api.trim().isEmpty) {
+      setState(() => nativeError = 'Backend URL is not configured. Set API_BASE_URL in the Android build.');
+      return;
+    }
     setState(() { nativeBusy = true; nativeError = ''; });
     try {
-      final account = await nativeAuth.signInWithGoogle();
-      final secureProfile = await _lockStorage.read(key: _sessionProfileKey);
-      final rawProfile = secureProfile ?? platform.read('se_native_profile_v1');
-      Map<String, dynamic> saved = {};
-      if (rawProfile.isNotEmpty) {
-        final value = jsonDecode(rawProfile);
-        if (value is Map) saved = Map<String, dynamic>.from(value);
+      final endpoint = authRegisterMode ? 'register' : 'login';
+      final response = await http.post(
+        Uri.parse(api.replaceAll(RegExp(r'/+$'), '') + '/api/v1/auth/$endpoint'),
+        headers: const {'Content-Type': 'application/json'},
+        body: jsonEncode({'username': username, 'password': password}),
+      ).timeout(const Duration(seconds: 25));
+      Map<String, dynamic> data = {};
+      try { data = Map<String, dynamic>.from(jsonDecode(response.body)); } catch (_) {}
+      if (response.statusCode >= 400) {
+        throw ApiRequestFailure(response.statusCode, data['detail']?.toString() ?? 'Could not sign in.');
       }
+      final account = Map<String, dynamic>.from(data['user'] ?? {});
+      final sessionToken = data['access_token']?.toString() ?? '';
+      if (sessionToken.isEmpty) throw const ApiRequestFailure(502, 'Backend did not return a session.');
+      final profile = <String, String>{
+        'uid': account['id']?.toString() ?? username,
+        'username': account['username']?.toString() ?? username,
+        'token': sessionToken,
+        'name': nativeName.text.trim(),
+        'shop': nativeShop.text.trim(),
+        'phone': nativePhone.text.trim(),
+      };
+      final encoded = jsonEncode(profile);
+      await _lockStorage.write(key: _sessionProfileKey, value: encoded);
       await _lockStorage.delete(key: _signedOutKey);
-      if ((saved['google_id'] ?? '').toString().isNotEmpty &&
-          saved['google_id'] != account['id']) {
-        throw StateError('Sign in with the Google account previously used on this device.');
-      }
-      nativeUserId = account['id']!;
-      nativeEmail = account['email']!;
-      nativeGoogleName = account['name']!;
-      googleIdToken = account['id_token']!;
-      await _exchangeGoogleToken();
-      nativeName.text = (saved['name'] ?? nativeGoogleName).toString();
-      nativeShop.text = (saved['shop'] ?? '').toString();
-      nativePhone.text = (saved['phone'] ?? '').toString();
-      setState(() {
-        nativeNeedsProfile = saved['google_id'] != account['id'];
-        nativeSignedIn = !nativeNeedsProfile;
-      });
-      if (!nativeNeedsProfile) toast('Signed in as $nativeEmail.');
+      if (!platform.save('se_native_profile_v1', encoded)) throw StateError('Could not save the account on this device.');
+      token = sessionToken;
+      nativeUserId = profile['uid']!;
+      nativeEmail = profile['username']!;
+      if (!mounted) return;
+      setState(() { nativeSignedIn = true; nativeError = ''; });
+      toast(authRegisterMode ? 'Vendor account created. Signed in.' : 'Welcome back, ' + profile['username'] + '.');
     } catch (e) {
-      setState(() => nativeError = googleSignInFailure(e));
+      if (mounted) setState(() {
+        nativeError = e is ApiRequestFailure ? e.detail
+            : e is TimeoutException ? 'The backend took too long to respond. Try again.'
+            : e.toString().replaceFirst('Exception: ', '');
+      });
     } finally {
       if (mounted) setState(() => nativeBusy = false);
     }
   }
 
-  Future<void> saveMobileProfile() async {
-    final phone = nativePhone.text.replaceAll(RegExp(r'[^0-9]'), '');
-    final number = phone.startsWith('91') && phone.length == 12
-        ? phone.substring(2) : phone;
-    if (nativeName.text.trim().isEmpty || nativeShop.text.trim().isEmpty) {
-      setState(() => nativeError = 'Enter your full name and shop or business name.');
-      return;
-    }
-    if (!RegExp(r'^[6-9]\d{9}$').hasMatch(number)) {
-      setState(() => nativeError = 'Enter a valid 10-digit Indian mobile number.');
-      return;
-    }
-    final profile = <String, String>{
-      'google_id': nativeUserId,
-      'email': nativeEmail,
-      'name': nativeName.text.trim(),
-      'shop': nativeShop.text.trim(),
-      'phone': '+91$number',
-    };
-    final encoded = jsonEncode(profile);
-    try {
-      await _lockStorage.write(key: _sessionProfileKey, value: encoded);
-      await _lockStorage.delete(key: _signedOutKey);
-    } catch (_) {
-      setState(() => nativeError = 'Secure sign-in storage is unavailable on this device.');
-      return;
-    }
-    if (!platform.save('se_native_profile_v1', encoded)) {
-      setState(() => nativeError = 'Could not save the profile on this device.');
-      return;
-    }
-    setState(() { nativeNeedsProfile = false; nativeSignedIn = true; nativeError = ''; });
-    toast('Google sign-in complete.');
-  }
-
-  Future<void> signOutMobileGoogle() async {
+  Future<void> signOutMobileAccount() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Log out of SmartExtract?'),
-        content: const Text('Your invoices and stock stay on this device. You will need to sign in again to reopen the app.'),
+        content: const Text('Your invoices and stock stay on this device.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out')),
@@ -575,10 +536,21 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       ),
     );
     if (confirmed != true) return;
-    try { await nativeAuth.signOutGoogle(); } catch (_) {}
+    final currentToken = token;
+    if (connected && currentToken.isNotEmpty) {
+      try {
+        await http.post(
+          Uri.parse(api.replaceAll(RegExp(r'/+$'), '') + '/api/v1/auth/logout'),
+          headers: {'Authorization': 'Bearer $currentToken'},
+        ).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
     try { await _lockStorage.write(key: _signedOutKey, value: 'true'); } catch (_) {}
+    try { await _lockStorage.delete(key: _sessionProfileKey); } catch (_) {}
+    platform.save('se_native_profile_v1', '');
     if (mounted) {
-      setState(() { nativeSignedIn = false; nativeNeedsProfile = false; nativeUserId = ''; token = ''; googleIdToken = ''; });
+      setState(() { nativeSignedIn = false; nativeNeedsProfile = false; nativeUserId = ''; token = ''; });
+      authPassword.clear();
       toast('You are logged out. Your local billing data is still on this device.');
     }
   }
@@ -602,36 +574,45 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   children: [
                     const Icon(Icons.layers_rounded, size: 42, color: teal),
                     const SizedBox(height: 14),
-                    Text(nativeNeedsProfile ? 'Set up your business profile' : 'Sign in to SmartExtract',
+                    Text(authRegisterMode ? 'Create vendor account' : 'Sign in to SmartExtract',
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 25, fontWeight: FontWeight.bold, color: navy)),
                     const SizedBox(height: 8),
-                    Text(nativeNeedsProfile ? 'Verified Google account · $nativeEmail' : 'Continue with your Google account to manage invoices.',
+                    Text(authRegisterMode ? 'Create a username and password for your billing desk.' : 'Use your vendor username and password.',
                       textAlign: TextAlign.center, style: const TextStyle(color: muted)),
                     const SizedBox(height: 24),
-                    if (!nativeNeedsProfile) FilledButton.icon(
-                      onPressed: nativeBusy ? null : signInMobileWithGoogle,
-                      icon: nativeBusy ? const SizedBox(width: 19, height: 19, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.account_circle_outlined),
-                      label: Text(nativeBusy ? 'Connecting to Google…' : 'Continue with Google'),
-                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    TextField(
+                      controller: authUsername,
+                      textInputAction: TextInputAction.next,
+                      autocorrect: false,
+                      decoration: const InputDecoration(labelText: 'Username', prefixIcon: Icon(Icons.person_outline)),
                     ),
-                    if (nativeNeedsProfile) ...[
-                      TextField(controller: nativeName, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Full name')),
-                      const SizedBox(height: 12),
-                      TextField(controller: nativeShop, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Shop or business name')),
-                      const SizedBox(height: 12),
-                      TextField(controller: nativePhone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile number', prefixText: '+91 ')),
-                      const SizedBox(height: 8),
-                      const Text('Phone number is for customer contact. No SMS verification is sent.', style: TextStyle(color: muted, fontSize: 13)),
-                      const SizedBox(height: 16),
-                      FilledButton(onPressed: saveMobileProfile, child: const Text('Save profile and continue')),
-                    ],
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: authPassword,
+                      obscureText: true,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) { if (!nativeBusy) signInWithPassword(); },
+                      decoration: const InputDecoration(labelText: 'Password (minimum 8 characters)', prefixIcon: Icon(Icons.lock_outline)),
+                    ),
+                    const SizedBox(height: 18),
+                    FilledButton(
+                      onPressed: nativeBusy ? null : signInWithPassword,
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                      child: nativeBusy
+                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : Text(authRegisterMode ? 'Create account' : 'Sign in'),
+                    ),
+                    TextButton(
+                      onPressed: nativeBusy ? null : () => setState(() { authRegisterMode = !authRegisterMode; nativeError = ''; }),
+                      child: Text(authRegisterMode ? 'Already have an account? Sign in' : 'New vendor? Create an account'),
+                    ),
                     if (nativeError.isNotEmpty) ...[
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 8),
                       Text(nativeError, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xffaf3020))),
                     ],
                     const SizedBox(height: 12),
-                    const Text('Your billing documents stay on this device.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)),
+                    const Text('Your billing documents remain on this device.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)),
                   ],
                 ),
               ),
@@ -815,11 +796,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               .post(u, headers: headers, body: jsonEncode(body))
               .timeout(const Duration(seconds: 40));
     }
-    var response = await send();
-    if (response.statusCode == 401 && nativeSignedIn) {
-      await _refreshGoogleCloudSession();
-      if (token.isNotEmpty) response = await send();
-    }
+    final response = await send();
     if (response.statusCode >= 400) {
       String detail = '';
       try {
@@ -3872,7 +3849,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           if (!kIsWeb)
             IconButton(
               tooltip: 'Sign out',
-              onPressed: signOutMobileGoogle,
+              onPressed: signOutMobileAccount,
               icon: const Icon(Icons.logout_rounded),
             ),
           if (!mobilePlatform)
