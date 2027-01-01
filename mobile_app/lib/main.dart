@@ -919,14 +919,83 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
   }
 
+  int _extractionScore(Map<String, String> value) {
+    final itemCount = parseItems(value['items']).length;
+    var score = itemCount * 20;
+    for (final key in ['invoice_number', 'invoice_date', 'vendor_name',
+      'customer_name', 'subtotal', 'tax', 'total']) {
+      if ((value[key] ?? '').trim().isNotEmpty) score += 2;
+    }
+    return score;
+  }
+
   Future<void> _enrichExtraction(String sourceText, int version) async {
+    var bestText = sourceText;
+    var bestFields = Map<String, String>.from(fields);
+    final needsImageRetry = image.isNotEmpty &&
+        invoiceCandidate(bestFields) &&
+        (parseItems(bestFields['items']).isEmpty ||
+            (bestFields['total'] ?? '').trim().isEmpty);
+    if (needsImageRetry) {
+      try {
+        if (mounted && step == 2 && editorVersion == version &&
+            rawCtrl.text == sourceText) {
+          setState(() => status =
+              'Checking the original invoice image for missed rows…');
+        }
+        final uri = Uri.parse(
+          api.replaceAll(RegExp(r'/+$'), '') + '/api/v1/ocr',
+        );
+        final req = http.MultipartRequest('POST', uri)
+          ..fields['language'] = language
+          ..files.add(http.MultipartFile.fromBytes(
+            'file',
+            base64Decode(image.split(',').last),
+            filename: fileName.isEmpty ? 'invoice-image' : fileName,
+          ));
+        if (token.isNotEmpty) req.headers['Authorization'] = 'Bearer $token';
+        final response = await http.Response.fromStream(
+          await req.send(),
+        ).timeout(const Duration(seconds: 45));
+        if (response.statusCode < 400) {
+          final payload = Map<String, dynamic>.from(jsonDecode(response.body));
+          final candidateText = payload['text']?.toString() ?? '';
+          if (candidateText.trim().isNotEmpty) {
+            final candidateFields = rules(candidateText, language);
+            final candidateScore = _extractionScore(candidateFields);
+            if (candidateScore > _extractionScore(bestFields)) {
+              if (!mounted || step != 2 || editorVersion != version ||
+                  rawCtrl.text != sourceText) return;
+              bestText = candidateText;
+              bestFields = mergeExtractionFields(bestFields, candidateFields);
+              setState(() {
+                raw = bestText;
+                rawCtrl.text = bestText;
+                fields
+                  ..clear()
+                  ..addAll(bestFields);
+                quality = payload['quality_bucket']?.toString() ?? quality;
+                variant = payload['ocr_variant']?.toString() ?? variant;
+                status = 'Backend OCR recovered more invoice details. Review the updated values.';
+                recalculate(fields);
+              });
+              checkpoint();
+            }
+          }
+        }
+      } catch (_) {
+        // Keep the fast local result visible if remote image OCR is unavailable.
+      }
+    }
     try {
+      if (!mounted || step != 2 || editorVersion != version ||
+          rawCtrl.text != bestText) return;
       final r = await request(
         'extract',
-        body: {'text': sourceText, 'language': language, 'allow_cloud': allowCloud},
+        body: {'text': bestText, 'language': language, 'allow_cloud': allowCloud},
       ).timeout(const Duration(seconds: 20));
       if (!mounted || step != 2 || editorVersion != version ||
-          rawCtrl.text != sourceText) return;
+          rawCtrl.text != bestText) return;
       final merged = mergeExtractionFields(
         Map<String, String>.from(fields),
         Map<String, dynamic>.from(r['fields']),
@@ -945,7 +1014,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         'documents/draft',
         body: {
           'fields': structuredFields(fields),
-          'raw_text': sourceText,
+          'raw_text': bestText,
           'stage': 'PENDING_REVIEW',
           'provider': provider,
           'proposed_fields': structuredFields(fields),
