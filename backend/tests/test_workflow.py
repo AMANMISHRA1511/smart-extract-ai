@@ -123,6 +123,9 @@ TOTAL $1831.15"""
   self.assertEqual(created.status_code,200,created.text)
   token=created.json()["access_token"]
   self.assertTrue(token)
+  identity=self.client.get("/api/v1/auth/me",headers={"Authorization":"Bearer "+token})
+  self.assertEqual(identity.status_code,200,identity.text)
+  self.assertEqual(identity.json()["username"],"small_vendor")
   self.assertEqual(self.client.get("/api/v1/documents",headers={"Authorization":"Bearer "+token}).status_code,200)
   duplicate=self.client.post("/api/v1/auth/register",json={"username":"small_vendor","password":"correct-horse-9"})
   self.assertEqual(duplicate.status_code,409)
