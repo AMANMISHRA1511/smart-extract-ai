@@ -6,7 +6,7 @@ from .ocr import recognize
 from .ai_router import route, availability
 from . import storage
 from .learning import train, decode, preferred_variant, provider_feedback, retrieve, embed, pairs
-import uuid,os,io,json,asyncio,datetime
+import uuid,os,io,json,asyncio,datetime,re
 import httpx
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
@@ -19,44 +19,73 @@ origins=[s.strip() for s in os.getenv("CORS_ORIGINS","").split(",") if s.strip()
 if origins:app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=["GET","POST","PATCH","DELETE"],allow_headers=["Authorization","Content-Type"])
 
 async def owner(authorization: str|None=Header(default=None)):
-    google_client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID","").strip()
-    if google_client_id:
-        if not authorization or not authorization.startswith("Bearer "):raise HTTPException(401,"Sign in required")
+    if authorization and authorization.startswith("Bearer "):
+        token=authorization[7:].strip()
+        if not token or len(token)>256:raise HTTPException(401,"Sign in required")
+        token_hash=__import__("hashlib").sha256(token.encode()).hexdigest()
+        uid=storage.session_owner(token_hash)
+        if uid:return uid
+        raise HTTPException(401,"Session expired or invalid. Sign in again.")
+    if os.getenv("APP_ENV","development")!="production":
+        return "local-development"
+    raise HTTPException(401,"Sign in required")
+
+def _password_hash(password:str,salt:bytes)->str:
+    return __import__("hashlib").pbkdf2_hmac("sha256",password.encode(),salt,310000).hex()
+
+def _new_vendor_session(uid:str)->dict:
+    token=__import__("secrets").token_urlsafe(40)
+    expires=datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=365)
+    storage.save_session(__import__("hashlib").sha256(token.encode()).hexdigest(),uid,expires.isoformat())
+    return {"access_token":token,"token_type":"bearer","expires_at":expires.isoformat()}
+
+@app.post("/api/v1/auth/register")
+async def register_vendor(payload:dict):
+    username=str(payload.get("username","")).strip().lower()
+    password=str(payload.get("password",""))
+    if not re.fullmatch(r"[a-z0-9_.-]{3,32}",username):
+        raise HTTPException(400,"Username must be 3–32 characters: letters, numbers, dot, underscore or hyphen.")
+    if len(password)<8 or len(password)>128:
+        raise HTTPException(400,"Password must be 8–128 characters.")
+    salt=__import__("secrets").token_bytes(16)
+    uid=str(uuid.uuid4())
+    digest=await asyncio.to_thread(_password_hash,password,salt)
+    try:created=await asyncio.to_thread(storage.create_vendor,uid,username,digest,salt.hex())
+    except Exception as exc:raise HTTPException(503,"Account storage is unavailable.") from exc
+    if not created:raise HTTPException(409,"That username is already taken.")
+    session=await asyncio.to_thread(_new_vendor_session,uid)
+    return {**session,"user":{"id":uid,"username":username}}
+
+@app.post("/api/v1/auth/login")
+async def login_vendor(payload:dict):
+    username=str(payload.get("username","")).strip().lower()
+    password=str(payload.get("password",""))
+    if len(username)>32 or not password or len(password)>128:
+        raise HTTPException(401,"Username or password is incorrect.")
+    account=await asyncio.to_thread(storage.get_vendor,username)
+    valid=False
+    if account:
         try:
-            claims=await asyncio.to_thread(verify_google_id_token,authorization[7:],google_client_id)
-        except ValueError as e:raise HTTPException(401,"Invalid Google sign-in token") from e
-        return claims["sub"]
-    if os.getenv("APP_ENV","development")=="production":raise HTTPException(503,"Google OAuth is not configured")
-    return "local-development"
+            actual=await asyncio.to_thread(_password_hash,password,bytes.fromhex(account["salt"]))
+            valid=__import__("hmac").compare_digest(actual,account["password_hash"])
+        except (ValueError,KeyError,TypeError):valid=False
+    if not valid:raise HTTPException(401,"Username or password is incorrect.")
+    session=await asyncio.to_thread(_new_vendor_session,account["uid"])
+    return {**session,"user":{"id":account["uid"],"username":account["username"]}}
 
-def verify_google_id_token(token:str,client_id:str):
-    """Verify Google's signed ID token and enforce this app's OAuth audience."""
-    try:
-        from google.auth.transport.requests import Request
-        from google.oauth2 import id_token
-        claims=id_token.verify_oauth2_token(token,Request(),audience=client_id)
-        if claims.get("email_verified") is not True or not claims.get("sub"):
-            raise ValueError("Google account is not verified")
-        return claims
-    except Exception as e:
-        raise ValueError("Google token verification failed") from e
+@app.get("/api/v1/auth/me")
+async def current_vendor(uid=Depends(owner)):
+    if uid=="local-development":return {"id":uid,"username":"local"}
+    account=await asyncio.to_thread(storage.get_vendor_by_id,uid)
+    if not account:raise HTTPException(401,"Account no longer exists.")
+    return {"id":uid,"username":account["username"]}
 
-
-@app.post("/api/v1/auth/google")
-async def google_session(payload:dict):
-    """Validate a Google ID token before the app uses it for backend requests."""
-    identity=(payload.get("id_token") or "").strip()
-    if not identity or len(identity)>10000:
-        raise HTTPException(400,"A valid Google ID token is required")
-    client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID","").strip()
-    if not client_id:
-        raise HTTPException(503,"Google OAuth is not configured")
-    try:
-        claims=await asyncio.to_thread(verify_google_id_token,identity,client_id)
-    except ValueError as exc:
-        raise HTTPException(401,"Google token was rejected") from exc
-    expires=max(0,int(claims.get("exp",0))-int(datetime.datetime.now(datetime.timezone.utc).timestamp()))
-    return {"access_token":identity,"expires_in":expires}
+@app.post("/api/v1/auth/logout")
+async def logout_vendor(authorization: str|None=Header(default=None),uid=Depends(owner)):
+    if authorization and authorization.startswith("Bearer "):
+        token=authorization[7:].strip()
+        await asyncio.to_thread(storage.revoke_session,__import__("hashlib").sha256(token.encode()).hexdigest())
+    return {"status":"signed_out"}
 
 @app.get("/api/v1/health")
 def health():return {"status":"ok","cloud_configured":storage.configured(),"free_only":True,"mode":"cloud" if storage.configured() else "local-development"}
