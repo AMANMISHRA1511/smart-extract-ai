@@ -845,7 +845,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             ),
           );
         if (token.isNotEmpty) req.headers['Authorization'] = 'Bearer $token';
-        final res = await http.Response.fromStream(req.send()).timeout(
+        final res = await http.Response.fromStream(await req.send()).timeout(
           const Duration(seconds: 55),
           onTimeout: () => throw TimeoutException('Backend scan timed out'),
         );
