@@ -1,5 +1,5 @@
 from PIL import Image, ImageOps, ImageFilter, ImageStat
-import io, subprocess, shutil, re, csv
+import io, subprocess, shutil, re, csv, time
 from .learning import preferred_variant
 from .extractor import extract_rules
 
@@ -23,9 +23,11 @@ def quality_bucket(image):
     if ImageStat.Stat(edges.crop((1,1,gray.width-1,gray.height-1))).stddev[0]<12:return "blurred"
     return "normal"
 
-def run_ocr(v,selected):
+def run_ocr(v,selected,timeout=12):
     mem=io.BytesIO();v.save(mem,format="PNG")
-    r=subprocess.run(["tesseract","stdin","stdout","-l",selected,"--psm","6","tsv"],input=mem.getvalue(),capture_output=True,timeout=45)
+    try:
+        r=subprocess.run(["tesseract","stdin","stdout","-l",selected,"--psm","6","tsv"],input=mem.getvalue(),capture_output=True,timeout=max(.2,min(float(timeout),12)))
+    except subprocess.TimeoutExpired:return "",0
     if r.returncode!=0:return "",0
     lines={};weighted=0;count=0
     for row in csv.DictReader(io.StringIO(r.stdout.decode("utf-8","replace")),delimiter="\t"):
@@ -46,6 +48,7 @@ def recognize(raw: bytes, language: str="eng",model=None):
     lang=language if re.fullmatch(r"[a-zA-Z_+]{2,32}",language) else "eng"
     available=subprocess.run(["tesseract","--list-langs"],capture_output=True,text=True,timeout=10).stdout.splitlines()
     selected="+".join(x for x in lang.split("+") if x in available) or "eng"
+    deadline=time.monotonic()+35
     quality=quality_bucket(original)
     improved=enhance(original)
     variants={"original":ImageOps.exif_transpose(original).convert("RGB"),"enhanced":improved,"threshold":improved.point(lambda p: 255 if p>150 else 0)}
@@ -53,7 +56,9 @@ def recognize(raw: bytes, language: str="eng",model=None):
     order=sorted(variants,key=lambda x:x!=preferred)
     best="";score=-1;winner="original";warnings=[]
     for name in order:
-        candidate,confidence=run_ocr(variants[name],selected)
+        remaining=deadline-time.monotonic()
+        if remaining<=.2:break
+        candidate,confidence=run_ocr(variants[name],selected,remaining)
         # Favor both OCR confidence and readable coverage. Do not equate confidence with accuracy.
         rank=confidence+min(12,len(re.findall(r"[\w\d]",candidate))/30)
         if candidate and rank>score:
@@ -66,11 +71,13 @@ def recognize(raw: bytes, language: str="eng",model=None):
     if has_invoice_hint and (not initial.get("items") or len(initial["items"])<3 or initial.get("calculation_warning")):
         src=ImageOps.exif_transpose(original).convert("L")
         w,h=src.size;bands=[]
-        for lo,hi in ((.18,.60),(0,.42),(.36,.78),(.58,1)):
+        for lo,hi in ((.18,.60),(.36,.78),(0,.42),(.58,1)):
+            remaining=deadline-time.monotonic()
+            if remaining<=.2:break
             crop=src.crop((0,int(h*lo),w,int(h*hi)))
             scale=min(3,3600/w)
             if scale>1:crop=crop.resize((round(crop.width*scale),round(crop.height*scale)),Image.Resampling.LANCZOS)
-            candidate,confidence=run_ocr(crop,selected)
+            candidate,confidence=run_ocr(crop,selected,remaining)
             f=extract_rules(candidate,selected)
             n=len(f.get("items",[]))
             has_table=bool(re.search(r"(?:description|item|product|particulars).*?(?:qty|quantity|unit\s*price|rate|price|amount|total)",candidate,re.I))
