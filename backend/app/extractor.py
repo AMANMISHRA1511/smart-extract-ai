@@ -83,8 +83,10 @@ def extract_rules(text: str, language: str="auto") -> dict:
             table=True;pending_desc="";pending_nums=[];continue
         if re.match(r"^\s*(?:sub\s*total|total|grand total|tax|payment terms|notes|address)\b",line,re.I):
             table=False;pending_desc="";pending_nums=[];continue
-        if not table:continue
         m=ROW.match(line) or PARTIAL_ROW.match(line)
+        # OCR often drops table headers or currency symbols. A complete
+        # quantity/price/amount row is still valid evidence on its own.
+        if not table and m is None:continue
         if m:
             d=m.groupdict()
             if add_row(d["description"],d["quantity"],d["unit_price"],d.get("amount")):
