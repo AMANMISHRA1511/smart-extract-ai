@@ -803,11 +803,13 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       final elapsed = DateTime.now().difference(scanStartedAt).inSeconds;
       final visibleProgress = next.isNotEmpty
           ? next
-          : elapsed >= 12
-              ? 'Device OCR is taking longer; switching to backend OCR…'
-              : elapsed >= 3
-                  ? 'Scanning on this device…'
-                  : 'Preparing the document…';
+          : status.startsWith('Sending image') || status.startsWith('Calculating invoice')
+              ? status
+              : elapsed >= 12
+                  ? 'Device OCR is taking longer; switching to backend OCR…'
+                  : elapsed >= 3
+                      ? 'Scanning on this device…'
+                      : 'Preparing the document…';
       if (status != visibleProgress) setState(() => status = visibleProgress);
     });
     try {
