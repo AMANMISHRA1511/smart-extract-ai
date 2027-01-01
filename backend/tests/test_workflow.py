@@ -58,6 +58,13 @@ class Workflow(unittest.TestCase):
   self.assertFalse(validate(normalize(dict(f,calculation_acknowledged=True))))
   f["items"][0]["quantity"]="4"
   self.assertEqual(normalize(f)["calculated_subtotal"],"62.60")
+ def test_ocr_timeout_is_recoverable(self):
+  from app.ocr import run_ocr
+  from PIL import Image
+  import subprocess
+  with patch("app.ocr.subprocess.run",side_effect=subprocess.TimeoutExpired("tesseract",1)):
+   self.assertEqual(run_ocr(Image.new("RGB",(16,16)),"eng"),("",0))
+
  def test_split_cell_ocr_table_is_reconstructed(self):
   from app.extractor import extract_rules
   raw="""INVOICE
