@@ -150,3 +150,9 @@ def session_owner(token_hash):
 def revoke_session(token_hash):
     with db() as c:
         execute(c,"DELETE FROM vendor_sessions WHERE token_hash=?",(token_hash,))
+
+
+def get_vendor_by_id(uid):
+    with db() as c:
+        row=execute(c,"SELECT uid,username FROM vendor_accounts WHERE uid=?",(uid,)).fetchone()
+    return dict(row) if row else None
