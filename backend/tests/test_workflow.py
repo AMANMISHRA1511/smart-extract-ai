@@ -58,6 +58,32 @@ class Workflow(unittest.TestCase):
   self.assertFalse(validate(normalize(dict(f,calculation_acknowledged=True))))
   f["items"][0]["quantity"]="4"
   self.assertEqual(normalize(f)["calculated_subtotal"],"62.60")
+ def test_split_cell_ocr_table_is_reconstructed(self):
+  from app.extractor import extract_rules
+  raw="""INVOICE
+Vendor: Dunder Mifflin, Scranton, PA
+Invoice No. 908756701
+Description Qty Unit Price Total
+Copy Paper
+30
+$3.70
+$111.00
+Recycled paper
+23
+$33.95
+$780.85
+Watermarked paper
+13
+$52.45
+$681.85
+TAX $257.45
+TOTAL $1831.15"""
+  fields=extract_rules(raw,"eng")
+  self.assertEqual([i["description"] for i in fields["items"]],["Copy Paper","Recycled paper","Watermarked paper"])
+  self.assertEqual(fields["calculated_subtotal"],"1573.70")
+  self.assertEqual(fields["total"],"1831.15")
+  self.assertEqual(fields["calculated_grand_total"],"1831.15")
+
  def test_blurred_low_contrast(self):
   from PIL import Image,ImageFilter,ImageEnhance
   from io import BytesIO
