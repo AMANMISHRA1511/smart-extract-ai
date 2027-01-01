@@ -98,7 +98,9 @@ def extract_rules(text: str, language: str="auto") -> dict:
             if not re.search(r"\d",raw):continue
             cells.append((cell.start(),cell.end(),raw))
         letters=re.sub(r"[\W\d_]+","",line,flags=re.UNICODE)
-        if letters and cells:
+        if letters and not cells:
+            pending_desc=line.strip(" |:.-");pending_nums=[]
+        elif letters and cells:
             desc=line[:cells[0][0]].strip(" |:.-")
             if not desc:desc=pending_desc
             vals=[c[2] for c in cells]
