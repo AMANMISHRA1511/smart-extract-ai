@@ -300,7 +300,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
       table = false;
       continue;
     }
-    if (!table && !(RegExp(r'[$₹€£]').hasMatch(line) && row.hasMatch(line))) {
+    if (!table && !row.hasMatch(line) && !partial.hasMatch(line)) {
       continue;
     }
     final match = row.firstMatch(line);
