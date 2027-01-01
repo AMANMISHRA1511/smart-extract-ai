@@ -513,7 +513,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       nativeEmail = profile['username']!;
       if (!mounted) return;
       setState(() { nativeSignedIn = true; nativeError = ''; });
-      toast(authRegisterMode ? 'Vendor account created. Signed in.' : 'Welcome back, ' + profile['username'] + '.');
+      toast(authRegisterMode ? 'Vendor account created. Signed in.' : 'Welcome back, ' + (profile['username'] ?? username) + '.');
     } catch (e) {
       if (mounted) setState(() {
         nativeError = e is ApiRequestFailure ? e.detail
