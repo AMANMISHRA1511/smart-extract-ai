@@ -828,9 +828,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
             ),
           ),
         );
+        if ((recognized['text']?.toString() ?? '').trim().isEmpty) {
+          throw StateError('Device OCR returned no text');
+        }
       } catch (e) {
         if (id != scanId) return;
-        if (!connected) rethrow;
+        if (api.trim().isEmpty) rethrow;
         setState(() => status = 'Sending document to secure backend…');
         final uri = Uri.parse(
           api.replaceAll(RegExp(r'/+$'), '') + '/api/v1/ocr',
@@ -850,7 +853,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           onTimeout: () => throw TimeoutException('Backend scan timed out'),
         );
         if (res.statusCode >= 400) {
-          throw Exception('Backend OCR returned ${res.statusCode}');
+          String detail = '';
+          try {
+            final payload = jsonDecode(res.body);
+            if (payload is Map) detail = (payload['detail'] ?? '').toString();
+          } catch (_) {}
+          throw ApiRequestFailure(res.statusCode, detail);
         }
         recognized = Map<String, dynamic>.from(jsonDecode(res.body));
       }
@@ -868,8 +876,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       if (mounted && id == scanId) {
         setState(() {
           status = e is TimeoutException
-              ? 'Scan timed out. Retry, choose a text PDF, or paste text below.'
-              : 'Could not read this document. Retry or enter the invoice text manually.';
+              ? 'Backend OCR timed out. Check your connection and retry, or paste the invoice text below.'
+              : e is ApiRequestFailure
+              ? cloudFailureMessage(e)
+              : 'Device and backend OCR did not return readable text. Paste the invoice text below or retry.';
         });
       }
     } finally {
