@@ -32,6 +32,10 @@ def extract_rules(text: str, language: str="auto") -> dict:
     get("due_date",r"\bdue\s*date\s*:?[\t ]*("+DATE+r")")
     get("vendor_name",r"^\s*(?:vendor|seller|supplier|company|merchant|billed\s+by|विक्रेता|कंपनी)\s*[:\-]?\s*([^\n]+)",re.I|re.M)
     get("customer_name",r"\b(?:prepared\s+for|bill\s+to|billed\s+to|customer\s+name|buyer)\s*:?[\t ]*\n?[\t ]*([^\n]+?)"+BOUNDARY)
+    for label,key in ((r"billed\s+by","vendor_name"),(r"billed\s+to","customer_name")):
+        m=re.search(r"(?im)^\s*"+label+r"\s*:?\s*\n\s*([^\n]+)",text)
+        if m:fields[key]=m.group(1).strip()
+
     get("customer_code",r"\b(?:customer\s+(?:code|id|no\.?))\s*[:#-]?\s*("+ID+r")")
     get("booking_reference",r"\b(?:booking\s+reference|order\s+(?:number|no\.?)|reference\s+no\.?)\s*[:#-]?\s*("+ID+r")")
     get("payment_terms",r"\b(?:payment\s+terms|terms\s+of\s+payment)\s*:?[\t ]*\n?[\t ]*(\d+\s*(?:days?|months?)|net\s*\d+|due\s+on\s+receipt)")
