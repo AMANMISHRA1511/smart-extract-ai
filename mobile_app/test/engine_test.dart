@@ -139,6 +139,60 @@ Total $2831.95''', 'eng');
     );
     expect(f['calculated_subtotal'], '2574.50');
   });
+  test('Foobar Labs GST invoice extraction and totals', () {
+    final f = rules(r'''Invoice
+Invoice# 004
+Invoice Date JUN 19, 2019
+Due Date JUN 28, 2019
+Billed by
+Foobar Labs
+46, Raghuveer Dham Society
+Bengaluru, Karnataka, India - 560054
+GSTIN 29ABCED1234F2Z5
+PAN ABCED1234F
+Billed to
+Wox Studio
+305, 3rd Floor Orion mall, Bengaluru,
+Karnataka, India - 560055
+GSTIN 29VGCED1234K2Z6
+PAN VGCED1234K
+Place of Supply Karnataka
+Country of Supply India
+Item #/Item description HSN Qty. GST Taxable Amount SGST CGST Amount
+1. Basic Web Development 02 10 9% ₹ 10,000.00 ₹900 ₹900 ₹11,800.00
+2. Logo Design 06 1 9% ₹ 10,000.00 ₹900 ₹900 ₹11,800.00
+3. Web Design 06 1 9% ₹ 10,000.00 ₹900 ₹900 ₹11,800.00
+3. Full Stack Web development 06 1 9% ₹ 10,000.00 ₹900 ₹900 ₹11,800.00
+Sub Total ₹40,000
+Discount(10%) - ₹4000
+Taxable Amount ₹36,000
+CGST ₹3,240
+SGST ₹3,240
+Total ₹42,480
+Invoice Total (in words) Forty-Two Thousand Four Hundred And Eighty Rupees Only
+EarlyPay Discount ₹200
+EarlyPay Amount ₹42,280''', 'eng');
+    final items = parseItems(f['items']);
+    expect(f['invoice_number'], '004');
+    expect(f['invoice_date'], 'JUN 19, 2019');
+    expect(f['due_date'], 'JUN 28, 2019');
+    expect(f['vendor_name'], 'Foobar Labs');
+    expect(f['customer_name'], 'Wox Studio');
+    expect(f['currency'], 'INR');
+    expect(f['subtotal'], '40000.00');
+    expect(f['taxable_amount'], '36000.00');
+    expect(f['discount'], '4000.00');
+    expect(f['tax'], '6480.00');
+    expect(f['total'], '42480.00');
+    expect(f['calculated_grand_total'], '42480.00');
+    expect(items, hasLength(4));
+    expect(items.first['description'], 'Basic Web Development');
+    expect(items.first['quantity'], '10');
+    expect(items.first['unit_price'], '1000.00');
+    expect(items.first['amount'], '10000.00');
+    expect(items.first['printed_amount'], '11800.00');
+    expect(items.first['hsn_code'], '02');
+  });
   test('consent and insufficient examples block patterns', () {
     final m = PatternModel([
       {
