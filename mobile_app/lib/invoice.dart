@@ -287,6 +287,10 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
         r')\s+\S+\s*\|?\s*$',
     caseSensitive: false,
   );
+  final header = RegExp(
+    r'(?:descri?ption|item|product|particulars)\\b.*(?:qty|quantity|unit\\s*price|rate|price|amount|total)',
+    caseSensitive: false,
+  );
   var table = false, detected = false, incomplete = false;
   final rows = <Map<String, String>>[];
   final seenRows = <String>{};
