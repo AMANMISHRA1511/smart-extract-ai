@@ -19,7 +19,7 @@ KNOWN_TYPES = {"gst_invoice","invoice","receipt","utility_bill","bank_statement"
 def normalize(fields: dict[str, Any]) -> dict[str, Any]:
     clone = dict(fields)
     if clone.get("document_type") not in KNOWN_TYPES: clone["document_type"] = "general_document"
-    for key in ("subtotal","tax","cgst","sgst","igst","discount","total","total_amount"):
+    for key in ("subtotal","taxable_amount","tax","cgst","sgst","igst","discount","total","total_amount"):
         if key in clone and clone[key] not in (None,""):
             a=amount(clone[key])
             if a is not None: clone[key]=a
