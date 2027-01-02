@@ -242,6 +242,354 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     );
     if (t != null) f['tax'] = t;
   }
+  final discountMatch = RegExp(
+    r'^\s*discount(?:\s*\([^)]*\))?\s*[:=]?\s*[-−]?\s*(' +
+        moneyPattern +
+        r')\s*
+  if (currency != null) {
+    f['currency'] = currency.toUpperCase();
+  } else if (text.contains('₹') ||
+      RegExp(r'\bRs\.', caseSensitive: false).hasMatch(text)) {
+    f['currency'] = 'INR';
+  } else if (text.contains(r'$')) {
+    f['currency'] = 'USD';
+  } else if (text.contains('€')) {
+    f['currency'] = 'EUR';
+  } else if (text.contains('£')) {
+    f['currency'] = 'GBP';
+  }
+  for (final k in monetaryKeys) {
+    if (f[k] != null) {
+      final n = parseMoney(f[k]!);
+      if (n != null) f[k] = formatMoney(n);
+    }
+  }
+  final gstRow = RegExp(
+    r'^\s*(?:\d{1,3}[.)]?\s+)?([A-Za-z\u0900-\u097f][^\n]*?)\s+(\d{2,8})\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?\s*%)\s+(' +
+        moneyPattern +
+        r')\s+(' +
+        moneyPattern +
+        r')\s+(' +
+        moneyPattern +
+        r')\s+(' +
+        moneyPattern +
+        r')\s*$',
+    caseSensitive: false,
+  );
+  final row = RegExp(
+    r'^\s*([A-Za-z\u0900-\u097f][^\n]*?)\s*[|\t ]+\s*(\d+(?:\.\d+)?)\s*[|\t ]+\s*(' +
+        moneyPattern +
+        r')\s*[|\t ]+\s*(' +
+        moneyPattern +
+        r')\s*\|?\s*$',
+    caseSensitive: false,
+  );
+  final partial = RegExp(
+    r'^\s*([A-Za-z\u0900-\u097f][^\n]*?)\s+[| ]*\s*(\d+(?:\.\d+)?)\s+[| ]*\s*(' +
+        moneyPattern +
+        r')\s+\S+\s*\|?\s*$',
+    caseSensitive: false,
+  );
+  final header = RegExp(
+    r'(?:descri?ption|item|product|particulars)\b.*(?:qty|quantity|unit\s*price|rate|price|amount|total)',
+    caseSensitive: false,
+  );
+  var table = false, detected = false, incomplete = false;
+  final rows = <Map<String, String>>[];
+  final seenRows = <String>{};
+  final tableLines = <String>[];
+  final sourceLines = text.split('\n');
+  for (var lineIndex = 0; lineIndex < sourceLines.length; lineIndex++) {
+    final line = sourceLines[lineIndex].trim();
+    final nearbyHeaderText = sourceLines.skip(lineIndex).take(5).join(' ');
+    final splitHeader =
+        RegExp(r'\b(?:description|item|product|particulars)\b',
+                caseSensitive: false)
+            .hasMatch(line) &&
+        RegExp(r'\b(?:qty|quantity)\b', caseSensitive: false)
+            .hasMatch(nearbyHeaderText) &&
+        RegExp(r'\b(?:unit\s*price|rate|price|amount|total)\b',
+                caseSensitive: false)
+            .hasMatch(nearbyHeaderText);
+    if (header.hasMatch(line) || splitHeader) {
+      table = true;
+      detected = true;
+      continue;
+    }
+    if (table &&
+        RegExp(
+          r'^\s*(?:qty|quantity|unit\s*price|rate|amount|total)\s*:?[\t ]*$',
+          caseSensitive: false,
+        ).hasMatch(line)) {
+      continue;
+    }
+    if (RegExp(
+      r'^\s*(?:sub\s*total|grand\s*total|invoice\s*total|total\s*tax|tax|payment\s+terms|notes|address)\b',
+      caseSensitive: false,
+    ).hasMatch(line)) {
+      table = false;
+      continue;
+    }
+    if (!table &&
+        !gstRow.hasMatch(line) &&
+        !row.hasMatch(line) &&
+        !partial.hasMatch(line)) {
+      continue;
+    }
+    final gstMatch = gstRow.firstMatch(line);
+    if (gstMatch != null) {
+      final q = double.tryParse(gstMatch.group(3)!);
+      final taxable = parseMoney(gstMatch.group(5)!);
+      final sgst = parseMoney(gstMatch.group(6)!);
+      final cgst = parseMoney(gstMatch.group(7)!);
+      final printedAmount = parseMoney(gstMatch.group(8)!);
+      if (q != null && q > 0 && taxable != null) {
+        final description = gstMatch.group(1)!.replaceAll('|', '').trim();
+        final item = <String, String>{
+          'description': description,
+          'quantity': fmtQty(q),
+          'unit_price': formatMoney(taxable / q),
+          'amount': formatMoney(taxable),
+          'taxable_amount': formatMoney(taxable),
+          'hsn_code': gstMatch.group(2)!,
+          'gst_rate': gstMatch.group(4)!.replaceAll(' ', ''),
+          if (sgst != null) 'sgst': formatMoney(sgst),
+          if (cgst != null) 'cgst': formatMoney(cgst),
+          if (printedAmount != null) 'printed_amount': formatMoney(printedAmount),
+        };
+        final rowKey =
+            '${description.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '')}|$q';
+        if (seenRows.add(rowKey)) rows.add(item);
+      } else {
+        incomplete = true;
+      }
+      continue;
+    }
+    final match = row.firstMatch(line);
+    final m = match ?? partial.firstMatch(line);
+    if (table && match == null) tableLines.add(line);
+    if (m == null) {
+      if (RegExp(r'\d.*[$₹€£]|[$₹€£].*\d').hasMatch(line)) incomplete = true;
+      continue;
+    }
+    final q = double.tryParse(m.group(2)!);
+    var p = parseMoney(m.group(3)!);
+    final a = match == null ? null : parseMoney(match.group(4)!);
+    if (q == null || p == null) {
+      incomplete = true;
+      continue;
+    }
+    final description = m.group(1)!.replaceAll('|', '').trim();
+    if (!m.group(3)!.replaceAll(RegExp(r'[^0-9.]'), '').contains('.') &&
+        a != null &&
+        q > 0 &&
+        (q * p - a).abs() > .01 &&
+        (q * p / 100 - a).abs() <= .01) {
+      p = p / 100;
+      incomplete = true;
+    }
+    if (a == null) incomplete = true;
+    final suspect =
+        !m.group(3)!.contains('.') &&
+        p >= 1000 &&
+        (a == null || (q * p - a).abs() > 0.01) &&
+        RegExp(r'[$₹£€]').hasMatch(line);
+    if (suspect) incomplete = true;
+    final item = {
+      'description': description,
+      'quantity': fmtQty(q),
+      'unit_price': suspect ? '' : formatMoney(p),
+      if (suspect) 'ocr_unit_price': m.group(3)!,
+      'amount': a == null ? '' : formatMoney(a),
+    };
+    final rowKey =
+        '${description.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '')}|$q';
+    if (seenRows.add(rowKey)) rows.add(item);
+  }
+  // OCR can return each table cell on its own line. Rejoin a small window
+  // only when it reconstructs a valid quantity × price = amount row.
+  if (tableLines.length >= 2) {
+    for (var start = 0; start < tableLines.length; start++) {
+      for (var width = 2;
+          width <= 5 && start + width <= tableLines.length;
+          width++) {
+        final joined = tableLines
+            .skip(start)
+            .take(width)
+            .join(' ')
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+        final match = row.firstMatch(joined);
+        if (match == null) continue;
+        final q = double.tryParse(match.group(2)!);
+        final p = parseMoney(match.group(3)!);
+        final amount = parseMoney(match.group(4)!);
+        if (q == null || q <= 0 || p == null || amount == null) continue;
+        final exactPrice = (q * p - amount).abs() <= .02;
+        final repairedScale = [10, 100].any(
+          (scale) => (q * p / scale - amount).abs() <= .02,
+        );
+        if (!exactPrice && !repairedScale) continue;
+        final description = match.group(1)!.replaceAll('|', '').trim();
+        if (description.isEmpty) continue;
+        final candidate = {
+          'description': description,
+          'quantity': fmtQty(q),
+          'unit_price': exactPrice ? formatMoney(p) : '',
+          if (!exactPrice) 'ocr_unit_price': match.group(3)!,
+          'amount': formatMoney(amount),
+        };
+        final duplicateIndex = rows.indexWhere((existing) =>
+            existing['description'] == candidate['description'] &&
+            existing['quantity'] == candidate['quantity']);
+        if (duplicateIndex < 0) {
+          rows.add(candidate);
+        } else if ((rows[duplicateIndex]['unit_price'] ?? '').isEmpty &&
+            (candidate['unit_price'] ?? '').isNotEmpty) {
+          rows[duplicateIndex] = candidate;
+        }
+      }
+    }
+    if (rows.isNotEmpty) detected = true;
+  }
+  final repaired = reconcileScan(rows, f, integerTotal);
+  if (rows.isNotEmpty) f['items'] = jsonEncode(rows);
+  if (repaired) {
+    f['ocr_review_note'] =
+        'Decimal points restored using item quantities and the invoice total. Verify prices and total before saving.';
+  } else if (detected && (incomplete || rows.isEmpty))
+    f['ocr_review_note'] =
+        'Some line-item cells could not be read reliably. Review or enter them manually.';
+  if (['invoice', 'gst_invoice', 'receipt'].contains(f['document_type'])) {
+    for (final key in [
+      'invoice_number',
+      'invoice_date',
+      'vendor_name',
+      'customer_name',
+      'currency',
+      'subtotal',
+      'tax',
+      'total',
+    ]) {
+      f.putIfAbsent(key, () => '');
+    }
+    f.putIfAbsent('items', () => '[]');
+  }
+  recalculate(f);
+}
+
+void recalculate(Map<String, String> f) {
+  for (final k in derivedKeys) {
+    f.remove(k);
+  }
+  final items = parseItems(f['items']);
+  final warnings = <String>[];
+  var sumCents = 0, qty = 0.0, complete = true;
+  for (var i = 0; i < items.length; i++) {
+    final row = items[i],
+        q = double.tryParse(row['quantity'] ?? ''),
+        p = parseMoney(row['unit_price'] ?? ''),
+        a = parseMoney(row['amount'] ?? '');
+    row.remove('calculated_amount');
+    if (q == null || !q.isFinite || q <= 0 || p == null) {
+      complete = false;
+      warnings.add('Item ${i + 1}: quantity or unit price needs review.');
+      continue;
+    }
+    final c = (q * p * 100).round();
+    sumCents += c;
+    qty += q;
+    row['calculated_amount'] = (c / 100).toStringAsFixed(2);
+    if (a == null) {
+      warnings.add('Item ${i + 1}: printed amount is missing.');
+    } else if ((c - (a * 100).round()).abs() > 1) {
+      warnings.add(
+        'Item ${i + 1}: printed amount differs from quantity × unit price.',
+      );
+    }
+  }
+  if (f.containsKey('items')) f['items'] = jsonEncode(items);
+  if (items.isNotEmpty && complete) {
+    f['calculated_subtotal'] = (sumCents / 100).toStringAsFixed(2);
+    f['total_quantity'] = fmtQty(qty);
+  }
+  final printedSubtotal = parseMoney(f['subtotal'] ?? '');
+  final lineSubtotal = parseMoney(f['calculated_subtotal'] ?? '');
+  if (printedSubtotal != null &&
+      lineSubtotal != null &&
+      (printedSubtotal - lineSubtotal).abs() > .01) {
+    warnings.add(
+      'Printed subtotal differs from the sum of calculated line items.',
+    );
+  }
+  final subtotal = lineSubtotal ?? printedSubtotal;
+  final printed = parseMoney(f['total'] ?? '');
+  final tax =
+      parseMoney(f['tax'] ?? '') ??
+      (['cgst', 'sgst', 'igst'].any((k) => (f[k] ?? '').isNotEmpty)
+          ? [
+              'cgst',
+              'sgst',
+              'igst',
+            ].fold<double>(0, (s, k) => s + (parseMoney(f[k] ?? '') ?? 0))
+          : null);
+  final discount = parseMoney(f['discount'] ?? '') ?? 0;
+  if (subtotal != null) {
+    final calculated =
+        ((subtotal * 100).round() +
+            ((tax ?? 0) * 100).round() -
+            (discount * 100).round()) /
+        100;
+    f['calculated_grand_total'] = formatMoney(calculated);
+    if (subtotal > 0 && tax != null)
+      f['tax_rate'] = (tax / subtotal * 100).toStringAsFixed(2);
+    if (printed != null) {
+      final delta = calculated - printed;
+      f['total_difference'] = formatMoney(delta);
+      if (delta.abs() > .01)
+        warnings.add(
+          'Printed invoice total differs from subtotal + tax − discount. Verify tax treatment.',
+        );
+    }
+  }
+  if (warnings.isNotEmpty) f['calculation_warning'] = warnings.join(' ');
+}
+
+Map<String, dynamic> structuredFields(
+  Map<String, dynamic> source, {
+  bool acknowledged = false,
+}) {
+  final f = source.map(
+    (k, v) => MapEntry(
+      k,
+      v is List || v is Map ? jsonEncode(v) : v?.toString() ?? '',
+    ),
+  );
+  recalculate(f);
+  final out = <String, dynamic>{...f};
+  if (f.containsKey('items'))
+    out['items'] = parseItems(
+      f['items'],
+    ).map((r) => r.map((k, v) => MapEntry(k, v.isEmpty ? null : v))).toList();
+  if (acknowledged && f.containsKey('calculation_warning'))
+    out['calculation_acknowledged'] = true;
+  return out;
+}
+
+,
+    caseSensitive: false,
+    multiLine: true,
+  ).firstMatch(text);
+  if (discountMatch != null) {
+    final discount = parseMoney(discountMatch.group(1)!);
+    if (discount != null) f['discount'] = formatMoney(discount);
+  }
+  if ((f['tax'] ?? '').isEmpty &&
+      ['cgst', 'sgst', 'igst'].any((k) => (f[k] ?? '').isNotEmpty)) {
+    final combined = ['cgst', 'sgst', 'igst']
+        .fold<double>(0, (sum, k) => sum + (parseMoney(f[k] ?? '') ?? 0));
+    f['tax'] = formatMoney(combined);
+  }
   final currency = first(r'\b(USD|INR|EUR|GBP|CAD|AUD|NZD|JPY|AED)\b');
   if (currency != null) {
     f['currency'] = currency.toUpperCase();
