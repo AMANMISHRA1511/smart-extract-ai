@@ -321,7 +321,10 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
       table = false;
       continue;
     }
-    if (!table && !row.hasMatch(line) && !partial.hasMatch(line)) {
+    if (!table &&
+        !gstRow.hasMatch(line) &&
+        !row.hasMatch(line) &&
+        !partial.hasMatch(line)) {
       continue;
     }
     final gstMatch = gstRow.firstMatch(line);
