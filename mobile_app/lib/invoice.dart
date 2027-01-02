@@ -262,15 +262,15 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     }
   }
   final gstRow = RegExp(
-    r'^\\s*(?:\\d{1,3}[.)]?\\s+)?([A-Za-z\\u0900-\\u097f][^\\n]*?)\\s+(\\d{2,8})\\s+(\\d+(?:\\.\\d+)?)\\s+(\\d+(?:\\.\\d+)?\\s*%)\\s+(' +
+    r'^\s*(?:\d{1,3}[.)]?\s+)?([A-Za-z\u0900-\u097f][^\n]*?)\s+(\d{2,8})\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?\s*%)\s+(' +
         moneyPattern +
-        r')\\s+(' +
+        r')\s+(' +
         moneyPattern +
-        r')\\s+(' +
+        r')\s+(' +
         moneyPattern +
-        r')\\s+(' +
+        r')\s+(' +
         moneyPattern +
-        r')\\s*$',
+        r')\s*$',
     caseSensitive: false,
   );
   final row = RegExp(
@@ -288,7 +288,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
     caseSensitive: false,
   );
   final header = RegExp(
-    r'(?:descri?ption|item|product|particulars)\\b.*(?:qty|quantity|unit\\s*price|rate|price|amount|total)',
+    r'(?:descri?ption|item|product|particulars)\b.*(?:qty|quantity|unit\s*price|rate|price|amount|total)',
     caseSensitive: false,
   );
   var table = false, detected = false, incomplete = false;
