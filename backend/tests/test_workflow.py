@@ -8,6 +8,64 @@ from app.learning import train,decode,retrieve,preferred_variant
 from app.ai_router import route,COOLDOWN,HEALTH
 
 class Workflow(unittest.TestCase):
+
+ def test_foobar_labs_gst_invoice_extraction(self):
+  raw="""Invoice
+Invoice# 004
+Invoice Date JUN 19, 2019
+Due Date JUN 28, 2019
+Billed by
+Foobar Labs
+46, Raghuveer Dham Society
+Bengaluru, Karnataka, India - 560054
+GSTIN 29ABCED1234F2Z5
+PAN ABCED1234F
+Billed to
+Wox Studio
+305, 3rd Floor Orion mall, Bengaluru,
+Karnataka, India - 560055
+GSTIN 29VGCED1234K2Z6
+PAN VGCED1234K
+Place of Supply Karnataka
+Country of Supply India
+Item #/Item description HSN Qty. GST Taxable Amount SGST CGST Amount
+1. Basic Web Development 02 10 9% ₹ 10,000.00 ₹900 ₹900 ₹11,800.00
+2. Logo Design 06 1 9% ₹ 10,000.00 ₹900 ₹900 ₹11,800.00
+3. Web Design 06 1 9% ₹ 10,000.00 ₹900 ₹900 ₹11,800.00
+3. Full Stack Web development 06 1 9% ₹ 10,000.00 ₹900 ₹900 ₹11,800.00
+Sub Total ₹40,000
+Discount(10%) - ₹4000
+Taxable Amount ₹36,000
+CGST ₹3,240
+SGST ₹3,240
+Total ₹42,480
+Invoice Total (in words) Forty-Two Thousand Four Hundred And Eighty Rupees Only
+EarlyPay Discount ₹200
+EarlyPay Amount ₹42,280"""
+  response=self.client.post("/api/v1/extract",json={"text":raw,"language":"eng"})
+  self.assertEqual(response.status_code,200,response.text)
+  fields=response.json()["fields"]
+  self.assertEqual(fields["invoice_number"],"004")
+  self.assertEqual(fields["invoice_date"],"JUN 19, 2019")
+  self.assertEqual(fields["due_date"],"JUN 28, 2019")
+  self.assertEqual(fields["vendor_name"],"Foobar Labs")
+  self.assertEqual(fields["customer_name"],"Wox Studio")
+  self.assertEqual(fields["currency"],"INR")
+  self.assertEqual(fields["subtotal"],"40000.00")
+  self.assertEqual(fields["taxable_amount"],"36000.00")
+  self.assertEqual(fields["discount"],"4000.00")
+  self.assertEqual(fields["cgst"],"3240.00")
+  self.assertEqual(fields["sgst"],"3240.00")
+  self.assertEqual(fields["tax"],"6480.00")
+  self.assertEqual(fields["total"],"42480.00")
+  self.assertEqual(fields["calculated_grand_total"],"42480.00")
+  self.assertEqual(len(fields["items"]),4)
+  self.assertEqual(fields["items"][0]["quantity"],"10")
+  self.assertEqual(fields["items"][0]["unit_price"],"1000.00")
+  self.assertEqual(fields["items"][0]["amount"],"10000.00")
+  self.assertEqual(fields["items"][0]["printed_amount"],"11800.00")
+  self.assertEqual(fields["items"][0]["hsn_code"],"02")
+
  def setUp(self):
   self.temp=tempfile.TemporaryDirectory()
   self.env=patch.dict(os.environ,{"LOCAL_DB_PATH":self.temp.name+"/test.db","SUPABASE_URL":"","SUPABASE_SERVICE_ROLE_KEY":"","APP_ENV":"development","ALLOW_CLOUD_DOCUMENTS":"false"})
