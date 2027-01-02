@@ -346,7 +346,7 @@ void extractInvoiceDetails(String text, Map<String, String> f) {
           if (printedAmount != null) 'printed_amount': formatMoney(printedAmount),
         };
         final rowKey =
-            '\${description.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '')}|$q';
+            '${description.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '')}|$q';
         if (seenRows.add(rowKey)) rows.add(item);
       } else {
         incomplete = true;
